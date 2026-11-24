@@ -9,8 +9,12 @@ export interface SignupExtras {
   consent: { termsVersion: string; privacyVersion: string } | null;
 }
 
+interface PendingSignup extends SignupExtras {
+  authUserId: string;
+}
+
 /** With email confirmation on, signing up an already-registered email returns a stand-in user
- * with no identities and sends no mail (Supabase hides which emails exist). */
+ * with no identities and sends no mail (GoTrue hides which emails exist). */
 export function isAlreadyRegistered(user: { identities?: unknown[] } | null): boolean {
   return !!user && user.identities?.length === 0;
 }
@@ -27,10 +31,10 @@ export async function completeServiceSetup(extras: SignupExtras) {
 }
 
 // Supabase may require email confirmation, so there's no session right after signUp — the
-// nickname/consent can't be sent yet. Park them on the device, bound to the new auth user, and
-// apply them on that user's first sign-in — never to another account with the same email.
+// nickname/consent can't be sent yet. Bind them to the newly created auth user so
+// another account with the same email can never receive these profile changes.
 export function savePendingSignup(email: string, authUserId: string, extras: SignupExtras) {
-  return AsyncStorage.setItem(pendingKey(email), JSON.stringify({ ...extras, authUserId }));
+  return AsyncStorage.setItem(pendingKey(email), JSON.stringify({ ...extras, authUserId } satisfies PendingSignup));
 }
 
 /** Applies parked signup data after a successful sign-in. Returns false when there was none.
@@ -41,8 +45,15 @@ export async function applyPendingSignup(email: string, authUserId: string): Pro
   if (!raw) {
     return false;
   }
-  const pending = JSON.parse(raw) as SignupExtras & { authUserId?: string };
-  // Parked for a different account (or by an older build without the ID) — drop it.
+  let pending: PendingSignup;
+  try {
+    pending = JSON.parse(raw) as PendingSignup;
+  } catch {
+    await AsyncStorage.removeItem(key);
+    return false;
+  }
+  // Older pending records have no user ID. They cannot safely be associated with
+  // this sign-in, and obfuscated duplicate-signup responses use a different ID.
   if (pending.authUserId !== authUserId) {
     await AsyncStorage.removeItem(key);
     return false;

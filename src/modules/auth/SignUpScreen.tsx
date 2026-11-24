@@ -82,8 +82,9 @@ export function SignUpScreen() {
         leaveAuthFlow(navigation);
         return;
       }
-      // 이메일 확인이 필요한 프로젝트 설정 — 확인 후 첫 로그인 때 닉네임·동의를 적용한다.
-      if (data.user) {
+      // With email confirmation enabled, GoTrue can return an obfuscated user for
+      // an existing email. Only a real new email identity can park profile data.
+      if (data.user?.id && data.user.identities?.some(identity => identity.provider === 'email')) {
         await savePendingSignup(email, data.user.id, extras);
       }
       Alert.alert('확인 메일을 보냈어요', '메일의 확인 링크를 누른 뒤 로그인해 주세요.', [
