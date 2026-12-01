@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { applyPendingSignup, savePendingSignup } from './signupFlow';
+import { applyPendingSignup, isAlreadyRegistered, savePendingSignup } from './signupFlow';
 import { registerServiceUser } from './api/account';
 import { saveConsents, updateDisplayName } from './api/profile';
 
@@ -58,4 +58,10 @@ test('discards old signup data that has no auth user ID', async () => {
   await AsyncStorage.setItem('pendingSignup:legacy@example.com', JSON.stringify({ nickname: 'old nickname', consent }));
   expect(await applyPendingSignup('legacy@example.com', 'real-user-id')).toBe(false);
   expect(updateDisplayName).not.toHaveBeenCalled();
+});
+
+test('an already-registered email is recognised by its empty identities', () => {
+  expect(isAlreadyRegistered({ identities: [] })).toBe(true);
+  expect(isAlreadyRegistered({ identities: [{ provider: 'email' }] })).toBe(false);
+  expect(isAlreadyRegistered(null)).toBe(false);
 });
