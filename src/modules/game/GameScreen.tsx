@@ -49,6 +49,8 @@ import { useShelterDogs, type DogWithBehavior } from '../dog/hooks/useShelterDog
 import { cacheDogPreviewArt } from '../dog/api/dogAssetPreviewCache';
 import { fetchDogAssets } from '../dog/api/shelters';
 import { displayDogName } from '../dog/displayDogName';
+import { reconcileById } from './reconcileById';
+import { mapConcurrent } from '../../shared/lib/collectPages';
 import type { RootStackParamList } from '../../app/navigation';
 
 const DOG_DISPLAY_SIZE = 27;
@@ -198,48 +200,71 @@ export function GameScreen() {
   // React state straight back into the same tick's obstacle list.
   const dogsRef = useRef<DogAgent[]>([]);
 
-  // Spawn one dog per slot once the shelter's dogs + behavior settings arrive AND every
-  // dog's sheets are loaded — the loading screen covers the map until then, so dogs never
-  // appear as placeholder art first and swap later.
+  const incomingDogs = shelterDogs.status === 'ready' ? shelterDogs.dogs : null;
+  const dogMetaRef = useRef<DogWithBehavior[]>([]);
+  const loadedArt = useRef(new Map<string, { sourceId: string; manifest: DogWithBehavior['manifest']; sheets: DogSheets }>());
+  const [artError, setArtError] = useState(false);
+  const [artRetry, setArtRetry] = useState(0);
+
+  // Reconcile by identity, not list index: a new/departed dog must not move the others or reset their ball games.
   useEffect(() => {
-    if (shelterDogs.status !== 'ready') {
+    let cancelled = false;
+    const commit = (metadata: DogWithBehavior[], sheets: DogSheets[]) => {
+      const previousIds = dogMetaRef.current.map(dog => dog.id);
+      const nextIds = metadata.map(dog => dog.id);
+      const spawn = (i: number) => mapLayout.slots[i % mapLayout.slots.length];
+      const agents = reconcileById(previousIds, dogsRef.current, nextIds, i => createDogAgent(spawn(i).x, spawn(i).y));
+      ballStatesRef.current = reconcileById(previousIds, ballStatesRef.current, nextIds, i => createBallPlayState(agents[i].x, agents[i].y));
+      dogFacingRef.current = reconcileById(previousIds, dogFacingRef.current, nextIds, () => DEFAULT_DOG_FACING);
+      dogsRef.current = agents;
+      dogMetaRef.current = metadata;
+      setDogMeta(metadata);
+      setDogs(agents);
+      setDogSheets(sheets);
+    };
+    setArtError(false);
+    if (!incomingDogs) {
+      commit([], []);
+      loadedArt.current.clear();
+      setDogsSpawned(false);
       return;
     }
-    let cancelled = false;
-    Promise.all(
-      shelterDogs.dogs.map(dog =>
-        dog.manifest
-          ? loadFreshDogSheets(dog.manifest, () => fetchDogAssets(dog.id).then(res => res.data))
-          : loadDogSheets(localDogAssetManifest).then(sheets => ({ manifest: null, sheets })),
-      ),
-    ).then(loaded => {
-      if (cancelled) {
-        return;
-      }
-      // A re-issued manifest has new URLs, and the sheets are keyed by them.
-      const dogs = shelterDogs.dogs.map((dog, index) => ({ ...dog, manifest: loaded[index].manifest }));
-      const sheets = loaded.map(result => result.sheets);
-      dogs.forEach((dog, index) => {
-        cacheDogPreviewArt(dog.id, dog.manifest ?? localDogAssetManifest, sheets[index]);
-      });
-      setDogSheets(sheets);
+    // Remove unavailable dogs immediately, while any newly arrived dog's images are loading.
+    const publicIds = new Set(incomingDogs.map(dog => dog.id));
+    const retained = dogMetaRef.current.filter(dog => publicIds.has(dog.id));
+    if (retained.length !== dogMetaRef.current.length) {
+      commit(retained, retained.map(dog => loadedArt.current.get(dog.id)?.sheets ?? {}));
+    }
+    for (const id of loadedArt.current.keys()) if (!publicIds.has(id)) loadedArt.current.delete(id);
+
+    const artController = new AbortController();
+    mapConcurrent(incomingDogs, async dog => {
+      const sourceId = dog.manifest?.id ?? 'bundled';
+      const cached = loadedArt.current.get(dog.id);
+      if (cached?.sourceId === sourceId) return { ...cached, dog };
+      const result = dog.manifest
+        ? await loadFreshDogSheets(dog.manifest, () => fetchDogAssets(dog.id, artController.signal).then(res => res.data))
+        : { manifest: null, sheets: await loadDogSheets(localDogAssetManifest) };
+      if (!Object.keys(result.sheets).length || !Object.values(result.sheets).every(Boolean)) throw new Error('도트를 불러오지 못했어요.');
+      return { ...result, sourceId, dog };
+    }, artController.signal).then(loaded => {
+      if (cancelled) return;
+      const metadata = loaded.map(item => ({ ...item.dog, manifest: item.manifest }));
+      const sheets = loaded.map(item => item.sheets);
+      loadedArt.current = new Map(loaded.map(item => [item.dog.id, { sourceId: item.sourceId, manifest: item.manifest, sheets: item.sheets }]));
+      metadata.forEach((dog, i) => cacheDogPreviewArt(dog.id, dog.manifest ?? localDogAssetManifest, sheets[i]));
+      commit(metadata, sheets);
       setDogsSpawned(true);
-      setDogMeta(dogs);
-      setDogs(
-        shelterDogs.dogs.map((_, i) => {
-          const slot = mapLayout.slots[i % mapLayout.slots.length];
-          return createDogAgent(slot.x, slot.y);
-        }),
-      );
-      ballStatesRef.current = shelterDogs.dogs.map((_, i) => {
-        const slot = mapLayout.slots[i % mapLayout.slots.length];
-        return createBallPlayState(slot.x, slot.y);
-      });
+    }).catch(() => {
+      if (!cancelled) setArtError(true);
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [shelterDogs]);
+    return () => { cancelled = true; artController.abort(); };
+  }, [incomingDogs, artRetry]);
+
+  const retryDogs = () => {
+    setArtRetry(value => value + 1);
+    if (shelterDogs.status !== 'loading') shelterDogs.retry();
+  };
 
   useEffect(() => {
     let raf: number;
@@ -667,6 +692,12 @@ export function GameScreen() {
         >
           <Text style={styles.backButtonText}>← 보호소</Text>
         </Pressable>
+        <Pressable
+          style={[styles.backButton, styles.refreshButton, { top: insets.top + 8 }]}
+          onPress={retryDogs} accessibilityRole="button" accessibilityLabel="강아지 목록 새로고침"
+        >
+          <Text style={styles.backButtonText}>새로고침</Text>
+        </Pressable>
         {talkTargetIndex !== null && (
           <Pressable style={styles.talkButton} onPress={openChat}>
             <Text style={styles.talkButtonText}>말 걸기</Text>
@@ -677,19 +708,25 @@ export function GameScreen() {
             <Text style={styles.throwButtonText}>{ballButton.label}</Text>
           </Pressable>
         )}
-        {shelterDogs.status !== 'error' && !dogsSpawned && (
+        {shelterDogs.status !== 'error' && !dogsSpawned && !artError && (
           <View style={styles.loadingScreen}>
             <ActivityIndicator size="large" color="#b19bc2" />
             <Text style={styles.loadingTitle}>운동장에 들어가는 중…</Text>
             <Text style={styles.loadingText}>친구들을 불러오고 있어요</Text>
           </View>
         )}
-        {shelterDogs.status === 'error' && (
-          <View style={styles.statusBanner}>
-            <Text style={styles.statusText}>강아지를 못 불러왔어요: {shelterDogs.message}</Text>
-            <Pressable onPress={shelterDogs.retry} hitSlop={8} accessibilityLabel="강아지 다시 불러오기">
+        {(shelterDogs.status === 'error' || (shelterDogs.status === 'ready' && shelterDogs.refreshError) || artError) && (
+          <View style={[styles.statusBanner, { top: insets.top + 60 }]} accessibilityLiveRegion="polite">
+            <Text style={styles.statusText}>{dogsSpawned
+              ? '일부 친구의 최신 정보를 불러오지 못했어요.' : '친구들을 불러오지 못했어요.'}</Text>
+            <Pressable onPress={retryDogs} hitSlop={12} accessibilityLabel="강아지 다시 불러오기" accessibilityRole="button">
               <Text style={styles.statusRetry}>다시 시도</Text>
             </Pressable>
+          </View>
+        )}
+        {shelterDogs.status === 'ready' && !shelterDogs.refreshError && shelterDogs.dogs.length === 0 && (
+          <View style={[styles.statusBanner, { top: insets.top + 60 }]}>
+            <Text style={styles.statusText}>아직 만날 수 있는 친구가 없어요.</Text>
           </View>
         )}
       </View>
@@ -720,6 +757,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  refreshButton: { left: undefined, right: 16 },
   talkButton: {
     position: 'absolute',
     right: 16,
