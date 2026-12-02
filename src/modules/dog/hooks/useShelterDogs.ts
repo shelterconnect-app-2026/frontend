@@ -1,71 +1,63 @@
-import { useCallback, useEffect, useState } from 'react';
-import { fetchDogAssets, fetchDogBehavior, fetchShelterDogs } from '../api/shelters';
+import { useMemo } from 'react';
+import { fetchAllShelterDogs, fetchDogAssets, fetchDogBehavior } from '../api/shelters';
 import { normalizeBehavior } from '../behaviorSettings';
 import { ApiError } from '../../../shared/lib/apiClient';
+import { mapConcurrent } from '../../../shared/lib/collectPages';
+import { useForegroundResource } from '../../../shared/lib/useForegroundResource';
 import type { DogAssetManifest, DogBehavior, DogSummary } from '../types';
 
-/** Demo: unconfirmed dogs fetch the ball too (see normalizeBehavior). */
 const DEMO_BALL_PLAY = true;
 
 export interface DogWithBehavior extends DogSummary {
   behavior: DogBehavior;
-  /** null = no approved art yet (404) — the game falls back to its bundled sprites. */
+  /** Only a confirmed 404 uses bundled art. Other asset failures offer retry. */
   manifest: DogAssetManifest | null;
 }
 
 export type ShelterDogsState =
   | { status: 'loading' }
   | { status: 'error'; message: string; retry: () => void }
-  | { status: 'ready'; dogs: DogWithBehavior[] };
+  | { status: 'ready'; dogs: DogWithBehavior[]; refreshError: boolean; retry: () => void };
 
-/** Fetches a shelter's public dogs and each one's behavior settings (docs/dog-behavior-api.md). */
-export function useShelterDogs(shelterId: string): ShelterDogsState {
-  const [state, setState] = useState<ShelterDogsState>({ status: 'loading' });
-  const [reloadKey, setReloadKey] = useState(0);
-  const retry = useCallback(() => setReloadKey(key => key + 1), []);
-
-  useEffect(() => {
-    let cancelled = false;
-    setState({ status: 'loading' });
-
-    (async () => {
+export function createShelterDogLoader(shelterId: string) {
+  let cached = new Map<string, DogWithBehavior>();
+  let previous: DogWithBehavior[] = [];
+  return async (signal: AbortSignal) => {
+    const summaries = await fetchAllShelterDogs(shelterId, signal);
+    let incomplete = false;
+    const results = await mapConcurrent(summaries, async dog => {
+      const existing = cached.get(dog.id);
       try {
-        const { data: summaries } = await fetchShelterDogs(shelterId, { limit: 20 });
-        const withBehavior = await Promise.all(
-          summaries.map(async dog => {
-            const [behavior, manifest] = await Promise.all([
-              fetchDogBehavior(dog.id),
-              // Only "no approved art" (404) falls back to the bundled sprites; any other failure
-              // surfaces as an error with retry rather than drawing a stand-in for this dog.
-              fetchDogAssets(dog.id).then(
-                res => res.data,
-                err => {
-                  if (err instanceof ApiError && err.status === 404) return null;
-                  throw err;
-                },
-              ),
-            ]);
-            return {
-              ...dog,
-              behavior: normalizeBehavior(behavior.data, { demoBallPlay: DEMO_BALL_PLAY }),
-              manifest,
-            };
-          }),
+        // Keep decoded approved art; recheck missing art so a newly approved sprite can appear.
+        const behavior = existing?.behavior ?? normalizeBehavior((await fetchDogBehavior(dog.id, signal)).data, { demoBallPlay: DEMO_BALL_PLAY });
+        const manifest = existing?.manifest ?? await fetchDogAssets(dog.id, signal).then(
+          res => res.data,
+          error => { if (error instanceof ApiError && error.status === 404) return null; throw error; },
         );
-        if (!cancelled) {
-          setState({ status: 'ready', dogs: withBehavior });
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setState({ status: 'error', message: err instanceof Error ? err.message : String(err), retry });
-        }
+        if (existing && existing.manifest === manifest && existing.name === dog.name
+          && existing.adoptionStatus === dog.adoptionStatus && existing.avatarKey === dog.avatarKey
+          && JSON.stringify(existing.traitLabels) === JSON.stringify(dog.traitLabels)) return existing;
+        return { ...dog, behavior, manifest };
+      } catch {
+        incomplete = true;
+        return existing ? { ...existing, ...dog } : null;
       }
-    })();
+    }, signal);
+    const dogs = results.filter((dog): dog is DogWithBehavior => dog !== null);
+    cached = new Map(dogs.map(dog => [dog.id, dog]));
+    // An unchanged catalog must not restart animation or reload every sprite sheet.
+    if (dogs.length !== previous.length || dogs.some((dog, index) => dog !== previous[index])) previous = dogs;
+    return { dogs: previous, incomplete };
+  };
+}
 
-    return () => {
-      cancelled = true;
-    };
-  }, [shelterId, reloadKey, retry]);
-
-  return state;
+export function useShelterDogs(shelterId: string): ShelterDogsState {
+  const load = useMemo(() => createShelterDogLoader(shelterId), [shelterId]);
+  const resource = useForegroundResource(shelterId, load);
+  if (resource.data !== undefined) return {
+    status: 'ready', dogs: resource.data.dogs,
+    refreshError: !!resource.error || resource.data.incomplete, retry: resource.refresh,
+  };
+  if (resource.error) return { status: 'error', message: resource.error.message, retry: resource.refresh };
+  return { status: 'loading' };
 }
