@@ -7,12 +7,12 @@ import type { SkImage } from '@shopify/react-native-skia';
  * never changes across renders — calling useImage in this loop is safe even though
  * react-hooks/rules-of-hooks can't prove that statically.
  */
-export function usePropImages(propImages: Record<string, number>): Record<string, SkImage | null> {
+export function usePropImages(propImages: Record<string, number>, onError?: (error: Error) => void): Record<string, SkImage | null> {
   const ids = Object.keys(propImages);
   const result: Record<string, SkImage | null> = {};
   for (const id of ids) {
     // eslint-disable-next-line react-hooks/rules-of-hooks -- see doc comment above
-    result[id] = useImage(propImages[id]);
+    result[id] = useImage(propImages[id], onError);
   }
   return result;
 }

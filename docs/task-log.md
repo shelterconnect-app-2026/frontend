@@ -49,6 +49,7 @@
 
 | F-40 | 보호소·홈·운동장 목록의 화면/앱 복귀 및 활성 화면 30초 갱신, 전체 커서 조회, 갱신 실패 복구와 강아지 ID별 운동장 상태 보존 | [#9](https://github.com/shelterconnect-app-2026/frontend/pull/9) | 🔎 리뷰 대기 |
 | F-41 | 둘만의 정원 입장 애니메이션의 네이티브 Reanimated 경고 수정 — `useDerivedValue` 두 곳의 웹 전용 의존성 배열 제거, Babel worklet의 자동 의존성 추적 유지 | [#10](https://github.com/shelterconnect-app-2026/frontend/pull/10) | 🔎 리뷰 대기 |
+| F-42 | 정원 이동 로딩 연출을 보호소 둘러보기 진입으로 이동 — 전체 운동장 이미지 준비 후 표시, 실패·지연 시 재시도, 정원은 바로 진입 | [#11](https://github.com/shelterconnect-app-2026/frontend/pull/11) | 🔎 리뷰 대기 |
 
 > ⚠️ 이 표의 `F-XX`는 이 레포(프론트) 안에서만 순서대로 매긴 번호다. 노션의 작업 보드가 별도로 쓰는
 > `F-XX` 번호(예: 노션 F-06 = 사진/프로필, F-07 = 로그인)와 **우연히 겹치지만 다른 체계**다 — 팀 리뷰

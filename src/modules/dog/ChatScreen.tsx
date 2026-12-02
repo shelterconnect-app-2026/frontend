@@ -28,13 +28,11 @@ export function ChatScreen() {
   const { state, send, retrySend, retryOnNextFocus } = useDogChat(params.dogId, params.sessionId);
   const dogSaved = useDogSaved(params.dogId);
   const [dogArt, setDogArt] = useState<GardenDogArt | null>(null);
-  const [travelDogArt, setTravelDogArt] = useState<GardenDogArt | null>(null);
   const [artLoaded, setArtLoaded] = useState(false);
-  const loading = !artLoaded;
+  const artLoading = !artLoaded;
   const [frameIndex, setFrameIndex] = useState(0);
   const arrivalProgress = useSharedValue(0);
   const [arrivalActive, setArrivalActive] = useState(false);
-  const [arrivalFinished, setArrivalFinished] = useState(false);
   const reduceMotion = useReducedMotion();
   const [draft, setDraft] = useState('');
   const [menu, setMenu] = useState(false);
@@ -50,32 +48,19 @@ export function ChatScreen() {
     const cached = getDogPreviewArt(params.dogId);
     if (cached?.idle) {
       setDogArt(cached.idle);
-      setTravelDogArt(cached.travel);
       setArtLoaded(true);
       return () => { cancelled = true; };
     }
     setArtLoaded(false);
     setDogArt(null);
-    setTravelDogArt(null);
     (async () => {
       try {
         const { data: manifest } = await fetchDogAssets(params.dogId);
         const clip = manifest.mapDirections?.DOWN?.IDLE ?? manifest.animations.IDLE;
-        const travelClip = manifest.mapDirections?.RIGHT?.RUN ?? manifest.mapDirections?.RIGHT?.WALK
-          ?? manifest.animations.RUN ?? manifest.animations.WALK;
         if (!clip?.frames.length) return;
         const idleImage = Skia.Image.MakeImageFromEncoded(await Skia.Data.fromURI(clip.spritesheetUrl));
         if (cancelled) return;
         if (idleImage) setDogArt({ image: idleImage, clip });
-        if (travelClip?.frames.length) {
-          try {
-            const travelImage = travelClip.spritesheetUrl === clip.spritesheetUrl ? idleImage
-              : Skia.Image.MakeImageFromEncoded(await Skia.Data.fromURI(travelClip.spritesheetUrl));
-            if (!cancelled && travelImage) setTravelDogArt({ image: travelImage, clip: travelClip });
-          } catch {
-            // Keep the selected dog's idle art if the optional walking sheet fails.
-          }
-        }
       } catch {
         // An unavailable sprite should never be replaced with a different dog's art.
       } finally {
@@ -86,39 +71,34 @@ export function ChatScreen() {
   }, [params.dogId]);
 
   useEffect(() => {
-    if (loading) {
+    if (artLoading) {
       arrivalProgress.value = 0;
       setArrivalActive(false);
-      setArrivalFinished(false);
       return;
     }
     if (!dogArt) {
       setArrivalActive(false);
-      setArrivalFinished(true);
       return;
     }
     arrivalProgress.value = 0;
     setArrivalActive(true);
-    setArrivalFinished(false);
     arrivalProgress.value = withTiming(1, {
       duration: reduceMotion ? 1 : ARRIVAL_DURATION_MS,
       easing: Easing.linear,
     }, finished => {
       if (finished) {
         runOnJS(setArrivalActive)(false);
-        runOnJS(setArrivalFinished)(true);
       }
     });
     return () => { arrivalProgress.value = 0; };
-  }, [arrivalProgress, dogArt, loading, params.dogId, reduceMotion]);
+  }, [arrivalProgress, dogArt, artLoading, params.dogId, reduceMotion]);
 
   useEffect(() => {
-    const activeArt = !artLoaded || arrivalActive ? travelDogArt ?? dogArt : dogArt;
-    if (!activeArt || activeArt.clip.frames.length < 2) return;
-    const duration = activeArt.clip.frames[0]?.durationMs ?? 250;
-    const timer = setInterval(() => setFrameIndex(index => (index + 1) % activeArt.clip.frames.length), Math.max(90, duration));
+    if (!dogArt || dogArt.clip.frames.length < 2) return;
+    const duration = dogArt.clip.frames[0]?.durationMs ?? 250;
+    const timer = setInterval(() => setFrameIndex(index => (index + 1) % dogArt.clip.frames.length), Math.max(90, duration));
     return () => clearInterval(timer);
-  }, [dogArt, travelDogArt, artLoaded, arrivalActive]);
+  }, [dogArt]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 1800);
@@ -134,8 +114,7 @@ export function ChatScreen() {
   const canSend = ready && state.session.canSend;
   const sending = ready && state.sending;
   const needsLogin = state.status === 'error' && (state.code === 'UNAUTHENTICATED' || state.code === 'ACCOUNT_NOT_REGISTERED');
-  const arriving = !loading && !!dogArt && arrivalActive;
-  const waitingToEnter = loading || (!!dogArt && !arrivalFinished);
+  const arriving = !artLoading && !!dogArt && arrivalActive;
   const showDialogue = talking || replies.length > 0;
 
   const openProfile = () => {
@@ -174,68 +153,60 @@ export function ChatScreen() {
   if (state.status === 'error') dialogue = needsLogin ? '로그인하면 이야기를 나눌 수 있어.' : '대화를 불러오지 못했어. 다시 들어와 줄래?';
 
   return (
-    <View style={[styles.root, loading && styles.loadingRoot]}>
-      <GardenScene width={width} height={height} dog={dogArt} travelDog={travelDogArt} frameIndex={frameIndex}
-        loading={loading} arriving={arriving} arrivalProgress={arrivalProgress} />
+    <View style={styles.root}>
+      <GardenScene width={width} height={height} dog={dogArt} frameIndex={frameIndex}
+        arriving={arriving} arrivalProgress={arrivalProgress} />
       <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        {waitingToEnter ? (
-          <Pressable style={[styles.loadingBack, { top: insets.top + 12 }]} onPress={() => navigation.goBack()} accessibilityLabel="뒤로가기">
-            <ArrowLeft size={24} color="#4d5a3a" />
+        <View style={[styles.header, { marginTop: insets.top + 8 }]}>
+          <Pressable style={styles.headerButton} onPress={() => navigation.goBack()} accessibilityLabel="뒤로가기" hitSlop={12}>
+            <ArrowLeft size={25} color="#4d5a3a" />
           </Pressable>
-        ) : (
-          <>
-            <View style={[styles.header, { marginTop: insets.top + 8 }]}>
-              <Pressable style={styles.headerButton} onPress={() => navigation.goBack()} accessibilityLabel="뒤로가기" hitSlop={12}>
-                <ArrowLeft size={25} color="#4d5a3a" />
-              </Pressable>
-              <Text style={styles.headerTitle}>둘만의 정원</Text>
-              <Pressable style={styles.headerButton} onPress={() => setMenu(value => !value)} accessibilityLabel="대화 메뉴" hitSlop={12}>
-                <MoreHorizontal size={26} color="#4d5a3a" />
-              </Pressable>
-            </View>
-            {!dogArt && <Text style={styles.artUnavailable}>이 친구의 도트를 준비하고 있어요</Text>}
-            {menu && (
-              <View style={[styles.menu, { top: insets.top + 72 }]}>
-                <Pressable style={styles.menuRow} onPress={() => { setHistory(true); setMenu(false); }}><Text style={styles.menuText}>지난 이야기 보기</Text></Pressable>
-                <Pressable style={styles.menuRow} onPress={openProfile}><BookOpen size={17} color="#4e5c3c" /><Text style={styles.menuText}>소개서 보기</Text></Pressable>
-                <Pressable style={styles.menuRow} onPress={toggleSave}><Heart size={17} color="#4e5c3c" fill={dogSaved.saved ? '#4e5c3c' : 'none'} /><Text style={styles.menuText}>{dogSaved.saved ? '저장 취소' : '저장한 친구로'}</Text></Pressable>
-                <View style={styles.menuDivider} />
-                {TOPICS.map(topic => <Pressable key={topic.key} style={styles.menuRow} onPress={() => submit(topic.prompt)} disabled={!canSend || sending}><Text style={styles.menuText}>{topic.chatLabel}</Text></Pressable>)}
-              </View>
-            )}
-            {history && (
-              <View style={[styles.history, { top: insets.top + 76, bottom: insets.bottom + 230 }]}>
-                <View style={styles.historyHeading}><Text style={styles.historyTitle}>지난 이야기</Text><Pressable onPress={() => setHistory(false)} accessibilityLabel="대화 기록 닫기"><X size={22} color="#4c593c" /></Pressable></View>
-                <ScrollView contentContainerStyle={styles.historyContent}>
-                  {messages.length === 0 && <Text style={styles.historyEmpty}>아직 나눈 이야기가 없어요.</Text>}
-                  {messages.map(message => <View key={message.id} style={[styles.historyMessage, message.role === 'USER' && styles.historyMine]}><Text style={styles.historySpeaker}>{message.role === 'USER' ? '나' : dogName}</Text><Text style={styles.historyBody}>{message.text}</Text></View>)}
-                </ScrollView>
-              </View>
-            )}
-            {showDialogue ? <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 14) }]}>
-              <View style={styles.dialogueCard}>
-                <View style={styles.nameplate}><Text style={styles.nameplateText}>{dogName}</Text></View>
-                <ScrollView style={styles.dialogueScroll} contentContainerStyle={styles.dialogueContent} showsVerticalScrollIndicator={false}>
-                  <Text style={styles.dialogueText}>{dialogue}</Text>
-                </ScrollView>
-                {state.status === 'error' && needsLogin && <Pressable style={styles.loginButton} onPress={openLogin}><Text style={styles.loginText}>로그인하기</Text></Pressable>}
-                {replies.length > 1 && <Pressable style={styles.nextButton} onPress={() => setDialogueIndex(index => index === null ? 0 : (index + 1) % replies.length)} accessibilityLabel="다른 대화 보기"><ChevronDown size={25} color="#7d8750" fill="#7d8750" /></Pressable>}
-              </View>
-              {ready && state.sendError && <View style={styles.errorRow}><Text style={styles.errorText}>{state.sendError}</Text>{(state.retryableMessageId || state.failedSend) && <Pressable onPress={() => state.failedSend ? submit(state.failedSend.text) : retrySend()}><Text style={styles.errorRetry}>다시 시도</Text></Pressable>}</View>}
-              {selectedReplyIndex > 0 && selectedReply?.needsShelterConfirmation && lastQuestion && <Pressable style={styles.confirmButton} onPress={() => setPendingQuestions(previous => previous.includes(lastQuestion.text) ? previous : [...previous, lastQuestion.text])} disabled={pendingQuestions.includes(lastQuestion.text)}><Text style={styles.confirmText}>{pendingQuestions.includes(lastQuestion.text) ? '보호소 확인 질문에 담았어요' : '보호소에 확인할 질문으로 담기'}</Text></Pressable>}
-              <View style={styles.composer}>
-                <TextInput style={styles.input} value={draft} onChangeText={setDraft} placeholder={dogName + '에게 답장하기…'} placeholderTextColor="#828572" editable={canSend && !sending} maxLength={300} returnKeyType="send" onSubmitEditing={() => submit()} accessibilityLabel="강아지에게 메시지 입력" />
-                <Pressable style={[styles.sendButton, (!draft.trim() || !canSend || sending) && styles.sendDisabled]} onPress={() => submit()} disabled={!draft.trim() || !canSend || sending} accessibilityLabel="메시지 보내기"><Send size={20} color="#fff9e8" fill="#fff9e8" /></Pressable>
-              </View>
-            </View> : <View style={[styles.intro, { marginBottom: Math.max(insets.bottom, 14) + 20 }]}>
-              <Text style={styles.introTitle}>{withKoreanConjunction(dogName)} 둘만의 시간</Text>
-              <Text style={styles.introText}>가까이에서 천천히 이야기를 나눠봐요.</Text>
-              <Pressable style={styles.talkButton} onPress={() => setTalking(true)} accessibilityLabel="강아지와 대화하기">
-                <Text style={styles.talkButtonText}>대화하기</Text>
-              </Pressable>
-            </View>}
-          </>
+          <Text style={styles.headerTitle}>둘만의 정원</Text>
+          <Pressable style={styles.headerButton} onPress={() => setMenu(value => !value)} accessibilityLabel="대화 메뉴" hitSlop={12}>
+            <MoreHorizontal size={26} color="#4d5a3a" />
+          </Pressable>
+        </View>
+        {!dogArt && <Text style={styles.artUnavailable}>{artLoading ? '이 친구의 도트를 불러오는 중이에요' : '이 친구의 도트를 불러오지 못했어요'}</Text>}
+        {menu && (
+          <View style={[styles.menu, { top: insets.top + 72 }]}>
+            <Pressable style={styles.menuRow} onPress={() => { setHistory(true); setMenu(false); }}><Text style={styles.menuText}>지난 이야기 보기</Text></Pressable>
+            <Pressable style={styles.menuRow} onPress={openProfile}><BookOpen size={17} color="#4e5c3c" /><Text style={styles.menuText}>소개서 보기</Text></Pressable>
+            <Pressable style={styles.menuRow} onPress={toggleSave}><Heart size={17} color="#4e5c3c" fill={dogSaved.saved ? '#4e5c3c' : 'none'} /><Text style={styles.menuText}>{dogSaved.saved ? '저장 취소' : '저장한 친구로'}</Text></Pressable>
+            <View style={styles.menuDivider} />
+            {TOPICS.map(topic => <Pressable key={topic.key} style={styles.menuRow} onPress={() => submit(topic.prompt)} disabled={!canSend || sending}><Text style={styles.menuText}>{topic.chatLabel}</Text></Pressable>)}
+          </View>
         )}
+        {history && (
+          <View style={[styles.history, { top: insets.top + 76, bottom: insets.bottom + 230 }]}>
+            <View style={styles.historyHeading}><Text style={styles.historyTitle}>지난 이야기</Text><Pressable onPress={() => setHistory(false)} accessibilityLabel="대화 기록 닫기"><X size={22} color="#4c593c" /></Pressable></View>
+            <ScrollView contentContainerStyle={styles.historyContent}>
+              {messages.length === 0 && <Text style={styles.historyEmpty}>아직 나눈 이야기가 없어요.</Text>}
+              {messages.map(message => <View key={message.id} style={[styles.historyMessage, message.role === 'USER' && styles.historyMine]}><Text style={styles.historySpeaker}>{message.role === 'USER' ? '나' : dogName}</Text><Text style={styles.historyBody}>{message.text}</Text></View>)}
+            </ScrollView>
+          </View>
+        )}
+        {showDialogue ? <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 14) }]}>
+          <View style={styles.dialogueCard}>
+            <View style={styles.nameplate}><Text style={styles.nameplateText}>{dogName}</Text></View>
+            <ScrollView style={styles.dialogueScroll} contentContainerStyle={styles.dialogueContent} showsVerticalScrollIndicator={false}>
+              <Text style={styles.dialogueText}>{dialogue}</Text>
+            </ScrollView>
+            {state.status === 'error' && needsLogin && <Pressable style={styles.loginButton} onPress={openLogin}><Text style={styles.loginText}>로그인하기</Text></Pressable>}
+            {replies.length > 1 && <Pressable style={styles.nextButton} onPress={() => setDialogueIndex(index => index === null ? 0 : (index + 1) % replies.length)} accessibilityLabel="다른 대화 보기"><ChevronDown size={25} color="#7d8750" fill="#7d8750" /></Pressable>}
+          </View>
+          {ready && state.sendError && <View style={styles.errorRow}><Text style={styles.errorText}>{state.sendError}</Text>{(state.retryableMessageId || state.failedSend) && <Pressable onPress={() => state.failedSend ? submit(state.failedSend.text) : retrySend()}><Text style={styles.errorRetry}>다시 시도</Text></Pressable>}</View>}
+          {selectedReplyIndex > 0 && selectedReply?.needsShelterConfirmation && lastQuestion && <Pressable style={styles.confirmButton} onPress={() => setPendingQuestions(previous => previous.includes(lastQuestion.text) ? previous : [...previous, lastQuestion.text])} disabled={pendingQuestions.includes(lastQuestion.text)}><Text style={styles.confirmText}>{pendingQuestions.includes(lastQuestion.text) ? '보호소 확인 질문에 담았어요' : '보호소에 확인할 질문으로 담기'}</Text></Pressable>}
+          <View style={styles.composer}>
+            <TextInput style={styles.input} value={draft} onChangeText={setDraft} placeholder={dogName + '에게 답장하기…'} placeholderTextColor="#828572" editable={canSend && !sending} maxLength={300} returnKeyType="send" onSubmitEditing={() => submit()} accessibilityLabel="강아지에게 메시지 입력" />
+            <Pressable style={[styles.sendButton, (!draft.trim() || !canSend || sending) && styles.sendDisabled]} onPress={() => submit()} disabled={!draft.trim() || !canSend || sending} accessibilityLabel="메시지 보내기"><Send size={20} color="#fff9e8" fill="#fff9e8" /></Pressable>
+          </View>
+        </View> : <View style={[styles.intro, { marginBottom: Math.max(insets.bottom, 14) + 20 }]}>
+          <Text style={styles.introTitle}>{withKoreanConjunction(dogName)} 둘만의 시간</Text>
+          <Text style={styles.introText}>가까이에서 천천히 이야기를 나눠봐요.</Text>
+          <Pressable style={styles.talkButton} onPress={() => setTalking(true)} accessibilityLabel="강아지와 대화하기">
+            <Text style={styles.talkButtonText}>대화하기</Text>
+          </Pressable>
+        </View>}
       </KeyboardAvoidingView>
       {arriving && <View pointerEvents="none" style={[styles.arrivalHint, { bottom: insets.bottom + 46 }]}>
         <Text style={styles.arrivalHintText}>강아지에게 다가가는 중…</Text>
@@ -247,7 +218,6 @@ export function ChatScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#c9d98e' },
-  loadingRoot: { backgroundColor: '#f7f5e9' },
   screen: { flex: 1, justifyContent: 'space-between' },
   header: { height: 52, marginHorizontal: 8, paddingHorizontal: 12, borderRadius: 16, backgroundColor: 'rgba(255,250,225,0.85)', borderWidth: 1, borderColor: '#e7d5a8', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerButton: { width: 42, height: 46, alignItems: 'center', justifyContent: 'center' },
@@ -290,7 +260,6 @@ const styles = StyleSheet.create({
   confirmText: { fontFamily: fonts.body, color: '#4c6042', fontSize: 13 },
   loginButton: { marginTop: 7, alignSelf: 'flex-start' },
   loginText: { fontFamily: fonts.pixel, fontSize: 14, color: '#64773b', textDecorationLine: 'underline' },
-  loadingBack: { position: 'absolute', left: 16, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   arrivalHint: { position: 'absolute', alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: 'rgba(255,250,225,0.88)' },
   arrivalHintText: { fontFamily: fonts.pixel, fontSize: 12, color: '#657852' },
   toast: { position: 'absolute', alignSelf: 'center', backgroundColor: '#fff8e7', borderColor: '#d3bd8d', borderWidth: 1, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10 },
