@@ -61,14 +61,14 @@ export function GardenScene({ width, height, dog, travelDog, frameIndex, loading
         Math.floor(arrivalProgress.value * PLAYER_WALK_SEQUENCE.length))]
       : 0;
     return [Skia.XYWHRect(walkFrameIndex * PLAYER_FRAME_SIZE, 0, PLAYER_FRAME_SIZE, PLAYER_FRAME_SIZE)];
-  }, [arriving]);
+  });
   const playerTransforms = useDerivedValue(() => {
     const progress = Math.max(0, Math.min(1, arrivalProgress.value));
     const easedProgress = progress * progress * (3 - 2 * progress);
     const playerX = width * (0.4 + 0.1 * easedProgress) - playerSize / 2;
     const playerY = playerStartY + (playerEndY - playerStartY) * easedProgress;
     return [Skia.RSXform(playerSize / PLAYER_FRAME_SIZE, 0, playerX, playerY)];
-  }, [width, playerSize, playerStartY, playerEndY]);
+  });
   // The loading artwork has a fixed 720×1280 coordinate system. Fit the entire
   // composition on every phone instead of letting a native GIF crop its title.
   const loadingScale = Math.min(width / LOADING_WIDTH, height / LOADING_HEIGHT);
