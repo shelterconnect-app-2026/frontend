@@ -5,7 +5,7 @@ import { DogSprite } from './core/entities/DogSprite';
 import type { DogWithBehavior } from '../dog/hooks/useShelterDogs';
 
 let mockFocused = true;
-let mockCatalog: { status: 'ready'; dogs: DogWithBehavior[] };
+let mockCatalog: { status: 'ready'; dogs: DogWithBehavior[]; refreshError?: boolean; retry?: () => void };
 jest.mock('@react-navigation/native', () => ({
   useIsFocused: () => mockFocused,
   useNavigation: () => ({ goBack: jest.fn() }),
@@ -110,4 +110,34 @@ test('hidden routes and background apps stop the simulation; resuming does not j
   act(() => appStateChanged('active'));
   advanceFrame();
   expect(renderer.root.findByType(DogSprite).props.dog.clockMs).toBe(150);
+});
+
+test('catalog additions, reorder and removals preserve each retained dog animation clock', async () => {
+  await act(async () => { renderer = ReactTestRenderer.create(<GameScreen />); });
+  advanceFrame();
+  advanceFrame();
+  const first = mockCatalog.dogs[0];
+  const second = { ...first, id: 'second-dog', manifest: { ...first.manifest!, id: 'second-manifest' } };
+  mockCatalog = { ...mockCatalog, dogs: [second, first] };
+  await act(async () => { renderer.update(<GameScreen />); });
+  let dogs = renderer.root.findAllByType(DogSprite);
+  expect(dogs).toHaveLength(2);
+  expect(dogs.find(dog => dog.props.manifest.id === 'manifest')!.props.dog.clockMs).toBe(100);
+  expect(dogs.find(dog => dog.props.manifest.id === 'second-manifest')!.props.dog.clockMs).toBe(0);
+  advanceFrame();
+  mockCatalog = { ...mockCatalog, dogs: [first] };
+  await act(async () => { renderer.update(<GameScreen />); });
+  dogs = renderer.root.findAllByType(DogSprite);
+  expect(dogs).toHaveLength(1);
+  expect(dogs[0].props.dog.clockMs).toBe(150);
+});
+
+test('a failed catalog refresh keeps the existing dog and does not cover the playground again', async () => {
+  await act(async () => { renderer = ReactTestRenderer.create(<GameScreen />); });
+  advanceFrame();
+  mockCatalog = { ...mockCatalog, refreshError: true, retry: jest.fn() };
+  await act(async () => { renderer.update(<GameScreen />); });
+  expect(renderer.root.findByType(DogSprite).props.dog.clockMs).toBe(50);
+  advanceFrame();
+  expect(renderer.root.findByType(DogSprite).props.dog.clockMs).toBe(100);
 });

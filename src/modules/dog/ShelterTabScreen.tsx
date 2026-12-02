@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -9,6 +9,7 @@ import { getCurrentCoords, type Coords } from '../../shared/lib/deviceLocation';
 import { SvgIcon } from '../../shared/ui/SvgIcon';
 import { PermissionSheet } from '../../shared/ui/ActionSheet';
 import { ConnectionErrorView } from '../../shared/ui/ConnectionErrorView';
+import { RefreshNotice } from '../../shared/ui/RefreshNotice';
 import { svgAssets } from './assets/svgAssets';
 import { ShelterHouse } from './components/ShelterHouse';
 import { useCurrentShelter } from './hooks/useCurrentShelter';
@@ -96,6 +97,7 @@ export function ShelterTabScreen() {
 
       <ScrollView
         keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={state.status === 'ready' && state.refreshing} onRefresh={reload} tintColor="#746086" />}
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 12, paddingBottom: selected ? 96 : 40 }]}
       >
         <View style={styles.titleRow}>
@@ -154,6 +156,7 @@ export function ShelterTabScreen() {
         {state.status === 'ready' && shelters.length === 0 && (
           <Text style={[styles.hintText, styles.statusGap]}>조건에 맞는 보호소가 없어요</Text>
         )}
+        {state.status === 'ready' && state.refreshError && <RefreshNotice onRetry={reload} />}
 
         {shelters.map(shelter => (
           <ShelterCard

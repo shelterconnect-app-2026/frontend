@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
-import { fetchShelterDiscovery } from '../api/discovery';
+import { useCallback, useMemo } from 'react';
+import { fetchAllShelterDiscovery } from '../api/discovery';
+import { useForegroundResource } from '../../../shared/lib/useForegroundResource';
 import type { ShelterDiscoveryItem } from '../types';
 
 export type ShelterDiscoveryState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; shelters: ShelterDiscoveryItem[] };
+  | { status: 'ready'; shelters: ShelterDiscoveryItem[]; refreshing: boolean; refreshError: boolean };
 
 export interface DiscoveryQuery {
   q: string;
@@ -13,41 +14,18 @@ export interface DiscoveryQuery {
   coords: { latitude: number; longitude: number } | null;
 }
 
-/** Nearby-shelter list for the 보호소 tab. Refetches when the search/region/location changes. */
-export function useShelterDiscovery(query: DiscoveryQuery) {
-  const [state, setState] = useState<ShelterDiscoveryState>({ status: 'loading' });
-  const [version, setVersion] = useState(0);
-  const { q, region, coords } = query;
+export function useShelterDiscovery({ q, region, coords }: DiscoveryQuery) {
   const latitude = coords?.latitude;
   const longitude = coords?.longitude;
-
-  useEffect(() => {
-    let cancelled = false;
-    setState(prev => (prev.status === 'error' ? { status: 'loading' } : prev));
-    // 입력 중 매 글자마다 요청하지 않도록 잠깐 기다린다.
-    const timer = setTimeout(async () => {
-      try {
-        const { data } = await fetchShelterDiscovery({
-          q: q.trim() || undefined,
-          region: region ?? undefined,
-          latitude,
-          longitude,
-        });
-        if (!cancelled) {
-          setState({ status: 'ready', shelters: data });
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setState({ status: 'error', message: err instanceof Error ? err.message : String(err) });
-        }
-      }
-    }, q ? 300 : 0);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [q, region, latitude, longitude, version]);
-
-  return { state, reload: () => setVersion(v => v + 1) };
+  const search = q.trim();
+  const key = JSON.stringify([search, region, latitude, longitude]);
+  const load = useCallback((signal: AbortSignal) => fetchAllShelterDiscovery({
+    q: search || undefined, region: region ?? undefined, latitude, longitude,
+  }, signal), [search, region, latitude, longitude]);
+  const resource = useForegroundResource(key, load, { debounceMs: search ? 300 : 0 });
+  const state = useMemo<ShelterDiscoveryState>(() => resource.data !== undefined
+    ? { status: 'ready', shelters: resource.data, refreshing: resource.refreshing, refreshError: !!resource.error }
+    : resource.error ? { status: 'error', message: resource.error.message } : { status: 'loading' },
+  [resource.data, resource.refreshing, resource.error]);
+  return { state, reload: resource.refresh };
 }

@@ -1,4 +1,4 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -8,6 +8,8 @@ import { HomeSvg } from './components/HomeSvg';
 import { ShelterEntranceCard } from './components/ShelterEntranceCard';
 import { SavedFriendsSection } from './components/SavedFriendsSection';
 import { CommunityPreviewSection } from './components/CommunityPreviewSection';
+import { useShelterEntrance } from '../dog/hooks/useShelterEntrance';
+import { RefreshNotice } from '../../shared/ui/RefreshNotice';
 import type { HomeTabScreenNavigationProp } from '../../app/navigation';
 
 // Figma "01 홈" (node 1:133), 430×932 frame — laid out here as a flex column scaled
@@ -18,6 +20,7 @@ export function HomeScreen() {
   const navigation = useNavigation<HomeTabScreenNavigationProp>();
   const insets = useSafeAreaInsets();
   const session = useAuthSession();
+  const entrance = useShelterEntrance();
 
   // 로그인 상태 → 내 정보·설정(Figma 18), 로그아웃 상태 → 로그인 안내(Figma 17).
   const onProfilePress = () => navigation.navigate(session.status === 'signedIn' ? '내 정보' : 'LoginGuide');
@@ -35,7 +38,8 @@ export function HomeScreen() {
         <Rect width="100%" height="100%" fill="url(#bg)" />
       </Svg>
 
-      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 13 }]}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 13 }]}
+        refreshControl={<RefreshControl refreshing={entrance.refreshing} onRefresh={entrance.refresh} tintColor="#746086" />}>
         <View style={styles.header}>
           <HomeSvg name="pawHeader" width={23} height={23} style={styles.headerPaw} />
           <Text style={styles.wordmark}>PUPPY CONNECT</Text>
@@ -54,7 +58,8 @@ export function HomeScreen() {
           <HomeSvg name="starIntroB" width={6} height={6} style={styles.starB} />
         </View>
 
-        <ShelterEntranceCard />
+        <ShelterEntranceCard resource={entrance} />
+        {entrance.data && entrance.error && <RefreshNotice onRetry={entrance.refresh} />}
         <SavedFriendsSection />
         <CommunityPreviewSection />
       </ScrollView>
