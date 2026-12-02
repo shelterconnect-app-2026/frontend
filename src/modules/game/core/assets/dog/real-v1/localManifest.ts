@@ -2,12 +2,12 @@
 // GameScreen.tsx uses it for dogs whose GET /v1/dogs/{dogId}/assets 404s (no approved
 // per-dog art yet, e.g. the demo dogs).
 import { Image } from 'react-native';
-import type { DogActionKey, DogAssetClip, DogAssetManifest } from '../../../../../dog/types';
+import type { DogActionKey, LegacyDogActionKey, DogAssetClip, DogAssetManifest } from '../../../../../dog/types';
 import rawManifest from './manifest.json';
 
 const animationsById = rawManifest.animations as Record<string, any>;
 
-const SHEET_SOURCES: Record<DogActionKey, number> = {
+const SHEET_SOURCES: Record<LegacyDogActionKey, number> = {
   IDLE: require('./sheets/idle.png'),
   WALK: require('./sheets/walk.png'),
   RUN: require('./sheets/run.png'),
@@ -23,7 +23,7 @@ function resolveUri(source: number): string {
 }
 
 const animations: Partial<Record<DogActionKey, DogAssetClip>> = {};
-for (const code of Object.keys(animationsById) as DogActionKey[]) {
+for (const code of Object.keys(animationsById) as LegacyDogActionKey[]) {
   const raw = animationsById[code];
   animations[code] = {
     spritesheetUrl: resolveUri(SHEET_SOURCES[code]),

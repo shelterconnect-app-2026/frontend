@@ -28,7 +28,7 @@ export function Joystick({ onChange }: JoystickProps) {
       offsetY.value = nextY * scale;
       runOnJS(onChange)(offsetX.value / MAX_OFFSET, offsetY.value / MAX_OFFSET);
     })
-    .onEnd(() => {
+    .onFinalize(() => {
       offsetX.value = 0;
       offsetY.value = 0;
       runOnJS(onChange)(0, 0);

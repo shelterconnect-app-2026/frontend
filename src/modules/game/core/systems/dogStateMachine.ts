@@ -1,6 +1,6 @@
 import { type Bounds, stepMovement } from './movement';
-import { clipDurationMs, forwardFrame } from './spritePlayback';
-import type { DogActionKey, DogAssetManifest, DogBehaviorSettings, PersonGreetingInteraction } from '../../../dog/types';
+import { actionClip, clipDurationMs, forwardFrame } from './spritePlayback';
+import type { DogActionKey, DogAssetManifest, DogBehaviorSettings, PersonGreetingInteraction, PersonWarningInteraction, WarningActionKey } from '../../../dog/types';
 
 export type DogState = DogActionKey;
 
@@ -57,6 +57,9 @@ export interface DogAgent {
   /** ms the player has lingered inside the greeting trigger distance (reactionDelayMs). */
   greetingPendingMs: number | null;
   greetingCooldownUntilMs: number;
+  warning: { phaseIndex: number; phaseMs: number; elapsedMs: number } | null;
+  warningPendingMs: number | null;
+  warningCooldownUntilMs: number;
 }
 
 export function createDogAgent(x: number, y: number): DogAgent {
@@ -77,6 +80,9 @@ export function createDogAgent(x: number, y: number): DogAgent {
     greeting: null,
     greetingPendingMs: null,
     greetingCooldownUntilMs: 0,
+    warning: null,
+    warningPendingMs: null,
+    warningCooldownUntilMs: 0,
   };
 }
 
@@ -106,9 +112,9 @@ function isCandidateValid(
   manifest: DogAssetManifest | null,
 ): boolean {
   return (
-    settings.actions[state].weight > 0 &&
+    (settings.actions[state]?.weight ?? 0) > 0 &&
     (cooldownUntilMs[state] ?? 0) <= clockMs &&
-    (manifest === null || (manifest.availableActions.includes(state) && manifest.animations[state] != null))
+    (manifest === null || actionClip(manifest, state) !== null)
   );
 }
 
@@ -125,7 +131,8 @@ function pickNextState(
   manifest: DogAssetManifest | null,
   rng: () => number,
 ): DogState {
-  const entries = (Object.keys(settings.actions) as DogState[]).filter(
+  const autonomous: DogState[] = ['IDLE', 'WALK', 'RUN', 'SNIFF', 'SIT', 'LIE_DOWN'];
+  const entries = autonomous.filter(
     state =>
       state !== 'TAIL_WAG' &&
       state !== 'BACK_OFF' &&
@@ -136,10 +143,10 @@ function pickNextState(
     return 'IDLE'; // everything on cooldown or zeroed out — hold still rather than force a state its shelter disabled
   }
 
-  const total = entries.reduce((sum, state) => sum + settings.actions[state].weight, 0);
+  const total = entries.reduce((sum, state) => sum + (settings.actions[state]?.weight ?? 0), 0);
   let roll = rng() * total;
   for (const state of entries) {
-    roll -= settings.actions[state].weight;
+    roll -= settings.actions[state]?.weight ?? 0;
     if (roll <= 0) {
       return state;
     }
@@ -155,7 +162,7 @@ function enterState(
   bounds: Bounds,
   rng: () => number,
 ): DogAgent {
-  const action = settings.actions[state];
+  const action = settings.actions[state] ?? settings.actions.IDLE;
   // BACK_OFF's caller pre-computes a flee-from-player target on `agent` before calling
   // this — preserve it. Everything else either wanders to a fresh random point
   // (WALK/RUN) or plants in place (null).
@@ -166,7 +173,7 @@ function enterState(
         ? agent.target
         : null;
 
-  const clip = manifest?.animations[state] ?? null;
+  const clip = actionClip(manifest, state);
   if (clip && clip.returnToIdle === 'REVERSE_FRAMES') {
     // SIT/LIE_DOWN: play the clip forward once (duration = the clip's own length, not the
     // behavior settings' min/max — that range is the HOLD duration, drawn once it's reached).
@@ -207,7 +214,7 @@ function requestState(
     return { ...agent, reservedNextState: desiredState };
   }
   // ENTER or HOLD — start reversing from wherever playback currently is.
-  const clip = manifest?.animations[agent.state] ?? null;
+  const clip = actionClip(manifest, agent.state);
   const fromFrame =
     agent.subPhase === 'ENTER' && clip ? forwardFrame(clip, agent.clipElapsedMs) : (clip?.frames.length ?? 1) - 1;
   return {
@@ -221,7 +228,50 @@ function requestState(
 }
 
 function canPlay(state: DogState, manifest: DogAssetManifest | null): boolean {
-  return manifest === null || (manifest.availableActions.includes(state) && manifest.animations[state] != null);
+  return manifest === null || actionClip(manifest, state) !== null;
+}
+
+function warningActions(cfg: PersonWarningInteraction, settings: DogBehaviorSettings, manifest: DogAssetManifest | null): WarningActionKey[] {
+  return cfg.phases.flatMap(phase => {
+    if (phase.phase !== 'GROWL' && phase.phase !== 'WARNING_BARK') return [];
+    const action = phase.phase;
+    const duration = action === 'GROWL' ? cfg.growlDurationMs : cfg.barkDurationMs;
+    return duration > 0 && (settings.actions[action]?.weight ?? 0) > 0 && actionClip(manifest, action) ? [action] : [];
+  });
+}
+
+/** Same predicate used by the scene coordinator: warnings preempt greetings and ball play. */
+export function shouldPrioritizeWarning(agent: DogAgent, cfg: PersonWarningInteraction | null, settings: DogBehaviorSettings, manifest: DogAssetManifest | null, player: { x: number; y: number }): boolean {
+  if (agent.warning || agent.warningPendingMs !== null) return true;
+  return !!cfg?.enabled && agent.clockMs >= agent.warningCooldownUntilMs &&
+    distance(agent.x, agent.y, player.x, player.y) <= cfg.triggerDistanceTiles * TILE_SIZE_MAP_UNITS &&
+    warningActions(cfg, settings, manifest).length > 0;
+}
+
+function tickWarning(agent: DogAgent, cfg: PersonWarningInteraction | null, settings: DogBehaviorSettings, manifest: DogAssetManifest | null, player: { x: number; y: number }, dtMs: number): { agent: DogAgent; desired: DogState | null } {
+  const active = agent.warning !== null || agent.warningPendingMs !== null;
+  const actions = cfg?.enabled ? warningActions(cfg, settings, manifest) : [];
+  const inside = cfg && distance(agent.x, agent.y, player.x, player.y) <= cfg.triggerDistanceTiles * TILE_SIZE_MAP_UNITS;
+  const finish = () => ({
+    agent: { ...agent, warning: null, warningPendingMs: null, warningCooldownUntilMs: agent.clockMs + (cfg?.cooldownMs ?? 0) },
+    desired: 'IDLE' as const,
+  });
+  if (!cfg?.enabled || !inside || actions.length === 0) return active ? finish() : { agent, desired: null };
+  if (!active && agent.clockMs < agent.warningCooldownUntilMs) return { agent, desired: null };
+  // While waiting for the reaction delay, stand still and never start a friendly interaction.
+  if (!agent.warning) {
+    const pending = Math.max(0, (agent.warningPendingMs ?? cfg.reactionDelayMs) - dtMs);
+    if (pending > 0) return { agent: { ...agent, warningPendingMs: pending }, desired: 'IDLE' };
+    return { agent: { ...agent, warningPendingMs: null, warning: { phaseIndex: 0, phaseMs: 0, elapsedMs: 0 } }, desired: actions[0] };
+  }
+  let { phaseIndex, phaseMs, elapsedMs } = agent.warning;
+  elapsedMs += dtMs;
+  // Standing up out of SIT/LIE_DOWN must finish before timing the visible warning.
+  if (agent.subPhase === null && agent.state === actions[phaseIndex]) phaseMs += dtMs;
+  const duration = actions[phaseIndex] === 'GROWL' ? cfg.growlDurationMs : cfg.barkDurationMs;
+  if (phaseMs >= duration) { phaseIndex += 1; phaseMs = 0; }
+  if (elapsedMs >= cfg.maxDurationMs || phaseIndex >= actions.length) return finish();
+  return { agent: { ...agent, warning: { phaseIndex, phaseMs, elapsedMs } }, desired: actions[phaseIndex] };
 }
 
 function setGreetingState(agent: DogAgent, state: DogState): DogAgent {
@@ -259,7 +309,7 @@ function tickGreeting(
 
   if (agent.greeting) {
     const elapsed = agent.greeting.elapsedMs + dtMs;
-    if (dist > triggerPx || elapsed > cfg.maxDurationMs) {
+    if (!cfg.enabled || dist > triggerPx || elapsed > cfg.maxDurationMs) {
       return endGreeting(agent, cfg, settings, manifest, bounds, rng);
     }
     let current: DogAgent = { ...agent, greeting: { ...agent.greeting, elapsedMs: elapsed } };
@@ -269,14 +319,16 @@ function tickGreeting(
       if (dist <= arrivalPx) {
         current = cfg.wagDurationMs > 0 && settings.actions.TAIL_WAG.weight > 0 && canPlay('TAIL_WAG', manifest)
           ? { ...setGreetingState(current, 'TAIL_WAG'), greeting: { ...greeting, phase: 'WAG', phaseRemainingMs: cfg.wagDurationMs } }
-          : { ...setGreetingState(current, 'SNIFF'), greeting: { ...greeting, phase: 'SNIFF', phaseRemainingMs: cfg.sniffDurationMs } };
+          : cfg.sniffDurationMs > 0 && canPlay('SNIFF', manifest)
+            ? { ...setGreetingState(current, 'SNIFF'), greeting: { ...greeting, phase: 'SNIFF', phaseRemainingMs: cfg.sniffDurationMs } }
+            : endGreeting(current, cfg, settings, manifest, bounds, rng);
       } else {
         const moved = stepMovement({
           x: current.x,
           y: current.y,
           dx: player.x - current.x,
           dy: player.y - current.y,
-          speed: settings.actions.WALK.speedTilesPerSecond * TILE_SIZE_MAP_UNITS,
+          speed: Math.min(settings.actions.WALK.speedTilesPerSecond * TILE_SIZE_MAP_UNITS, Math.max(0, dist - arrivalPx) / dt),
           dt,
           radius: DOG_RADIUS,
           bounds,
@@ -291,7 +343,7 @@ function tickGreeting(
     if (remaining > 0) {
       return { ...current, greeting: { ...greeting, phaseRemainingMs: remaining } };
     }
-    if (greeting.phase === 'WAG' && canPlay('SNIFF', manifest)) {
+    if (greeting.phase === 'WAG' && cfg.sniffDurationMs > 0 && canPlay('SNIFF', manifest)) {
       return { ...setGreetingState(current, 'SNIFF'), greeting: { ...greeting, phase: 'SNIFF', phaseRemainingMs: cfg.sniffDurationMs } };
     }
     return endGreeting(current, cfg, settings, manifest, bounds, rng);
@@ -343,6 +395,7 @@ export function tickDog(
   rng: () => number = Math.random,
   manifest: DogAssetManifest | null = null,
   greeting: PersonGreetingInteraction | null = null,
+  warning: PersonWarningInteraction | null = null,
 ): DogAgent {
   const dtMs = dt * 1000;
   // Unconditional (like clockMs) rather than only while re-deciding: the render layer
@@ -351,8 +404,21 @@ export function tickDog(
   // enterState()/requestState() reset this to 0 on every transition.
   let next: DogAgent = { ...agent, clockMs: agent.clockMs + dtMs, clipElapsedMs: agent.clipElapsedMs + dtMs };
 
+  const warningTick = tickWarning(next, warning, settings, manifest, player, dtMs);
+  next = warningTick.agent;
+  const warningOwns = warningTick.desired !== null;
+  if (warningOwns) {
+    next = { ...next, greeting: null, greetingPendingMs: null, reactionTarget: null, reactionPendingMs: null };
+    if (next.state !== warningTick.desired || next.subPhase === 'REVERSE') {
+      next = requestState(next, warningTick.desired!, settings, manifest, bounds, rng);
+    }
+  }
+  if (!greeting && next.greeting) {
+    next = enterState({ ...next, greeting: null, greetingPendingMs: null }, 'IDLE', settings, manifest, bounds, rng);
+  }
+
   // --- PERSON_GREETING (B-42 interaction recipe) takes over the dog while it is greeting ---
-  if (greeting) {
+  if (greeting && !warningOwns && !warning?.enabled) {
     const handled = tickGreeting(next, greeting, settings, player, dt, bounds, obstacles, rng, manifest);
     if (handled) {
       if (handled.greeting) {
@@ -367,9 +433,9 @@ export function tickDog(
   const personalSpacePx = settings.personalSpaceTiles * TILE_SIZE_MAP_UNITS;
   const approachPx = settings.approachDistanceTiles * TILE_SIZE_MAP_UNITS;
   const desiredReaction: 'BACK_OFF' | 'TAIL_WAG' | null =
-    dist < personalSpacePx && settings.actions.BACK_OFF.weight > 0
+    !warningOwns && dist < personalSpacePx && settings.actions.BACK_OFF.weight > 0 && canPlay('BACK_OFF', manifest)
       ? 'BACK_OFF'
-      : dist < approachPx && settings.actions.TAIL_WAG.weight > 0
+      : !warningOwns && dist < approachPx && settings.actions.TAIL_WAG.weight > 0 && canPlay('TAIL_WAG', manifest)
         ? 'TAIL_WAG'
         : null;
 
@@ -409,6 +475,9 @@ export function tickDog(
     }
   } else if (!desiredReaction) {
     next = { ...next, reactionPendingMs: null, reactionTarget: null };
+    if (next.reservedNextState === 'BACK_OFF' || next.reservedNextState === 'TAIL_WAG') {
+      next = { ...next, reservedNextState: 'IDLE' };
+    }
     if (next.state === 'TAIL_WAG' || next.state === 'BACK_OFF') {
       next = { ...next, cooldownUntilMs: { ...next.cooldownUntilMs, [next.state]: next.clockMs + settings.actions[next.state].cooldownMs } };
       next = enterState(next, 'IDLE', settings, manifest, bounds, rng);
@@ -416,18 +485,18 @@ export function tickDog(
   }
 
   // --- Autonomous state duration / re-decide (only outside an active reaction) ---
-  if (next.state !== 'TAIL_WAG' && next.state !== 'BACK_OFF') {
+  if (next.subPhase !== null || !warningOwns) {
     if (next.subPhase !== null) {
       // SIT/LIE_DOWN's enter → hold → reverse sub-machine (clipElapsedMs already
       // accumulated unconditionally above).
       next = { ...next, stateRemainingMs: next.stateRemainingMs - dtMs };
       if (next.stateRemainingMs <= 0) {
         if (next.subPhase === 'ENTER') {
-          const action = settings.actions[next.state];
+          const action = settings.actions[next.state] ?? settings.actions.IDLE;
           const holdMs = action.minDurationMs + rng() * Math.max(0, action.maxDurationMs - action.minDurationMs);
           next = { ...next, subPhase: 'HOLD', stateRemainingMs: holdMs, clipElapsedMs: 0 };
         } else if (next.subPhase === 'HOLD') {
-          const clip = manifest?.animations[next.state] ?? null;
+          const clip = actionClip(manifest, next.state);
           next = {
             ...next,
             subPhase: 'REVERSE',
@@ -440,14 +509,14 @@ export function tickDog(
           // (a reaction that arrived mid-sit) before entering it, else pick freely.
           next = {
             ...next,
-            cooldownUntilMs: { ...next.cooldownUntilMs, [next.state]: next.clockMs + settings.actions[next.state].cooldownMs },
+            cooldownUntilMs: { ...next.cooldownUntilMs, [next.state]: next.clockMs + (settings.actions[next.state]?.cooldownMs ?? 0) },
           };
           const reserved = next.reservedNextState;
           next = { ...next, reservedNextState: null };
-          const picked =
+          const picked = warningTick.desired ?? (
             reserved && isCandidateValid(reserved, settings, next.clockMs, next.cooldownUntilMs, manifest)
               ? reserved
-              : pickNextState(settings, next.clockMs, next.cooldownUntilMs, manifest, rng);
+              : pickNextState(settings, next.clockMs, next.cooldownUntilMs, manifest, rng));
           next = enterState(
             picked === 'BACK_OFF' ? { ...next, target: { x: next.x + (next.x - player.x), y: next.y + (next.y - player.y) } } : next,
             picked,
@@ -464,11 +533,11 @@ export function tickDog(
         next.target &&
         distance(next.x, next.y, next.target.x, next.target.y) < TARGET_REACHED_DIST;
 
-      next = { ...next, stateRemainingMs: next.stateRemainingMs - dtMs };
+      next = { ...next, stateRemainingMs: next.stateRemainingMs - (agent.state !== next.state ? 0 : dtMs) };
       if (reachedTarget || next.stateRemainingMs <= 0) {
         next = {
           ...next,
-          cooldownUntilMs: { ...next.cooldownUntilMs, [next.state]: next.clockMs + settings.actions[next.state].cooldownMs },
+          cooldownUntilMs: { ...next.cooldownUntilMs, [next.state]: next.clockMs + (settings.actions[next.state]?.cooldownMs ?? 0) },
         };
         const picked = pickNextState(settings, next.clockMs, next.cooldownUntilMs, manifest, rng);
         next = enterState(next, picked, settings, manifest, bounds, rng);
@@ -477,14 +546,20 @@ export function tickDog(
   }
 
   // --- Movement ---
-  const speed = settings.actions[next.state].speedTilesPerSecond * TILE_SIZE_MAP_UNITS;
-  if (speed > 0 && next.target) {
+  if (next.state === 'BACK_OFF') {
+    let dx = next.x - player.x;
+    let dy = next.y - player.y;
+    if (Math.hypot(dx, dy) < 0.001) { const angle = rng() * Math.PI * 2; dx = Math.cos(angle); dy = Math.sin(angle); }
+    next = { ...next, target: { x: next.x + dx, y: next.y + dy } };
+  }
+  const speed = (settings.actions[next.state]?.speedTilesPerSecond ?? 0) * TILE_SIZE_MAP_UNITS;
+  if (!warningOwns && speed > 0 && next.target) {
     const moved = stepMovement({
       x: next.x,
       y: next.y,
       dx: next.target.x - next.x,
       dy: next.target.y - next.y,
-      speed,
+      speed: next.state === 'BACK_OFF' ? speed : Math.min(speed, distance(next.x, next.y, next.target.x, next.target.y) / dt),
       dt,
       radius: DOG_RADIUS,
       bounds,

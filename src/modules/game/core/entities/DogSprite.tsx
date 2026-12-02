@@ -1,6 +1,6 @@
 import { Group, Oval, RoundedRect } from '@shopify/react-native-skia';
 import { SpriteFrame } from './SpriteFrame';
-import { forwardFrame, reverseFrame, selectDirectionalClip } from '../systems/spritePlayback';
+import { dogFrameIndex, selectDirectionalClip } from '../systems/spritePlayback';
 import type { DogAgent, DogState } from '../systems/dogStateMachine';
 import type { DogSheets } from '../assets/loadDogSheets';
 import type { DogAssetManifest, DogSpriteDirection } from '../../../dog/types';
@@ -12,14 +12,13 @@ interface DogSpriteProps {
   /** Every sheet `manifest` references, preloaded by loadDogSheets (url → image). */
   sheets: DogSheets;
   /** Ball-play borrows SNIFF/IDLE poses while a throw is in progress — when set, render
-   * this instead of `dog.state`/its sub-phase (a pose override never has reverse-playback
-   * timing of its own, so it just rides the shared env clock like any other loop). */
+   * this instead of `dog.state`/its sub-phase. */
   renderStateOverride?: DogState;
+  renderElapsedMs?: number;
   /** 4-way facing (docs/map-dog-sprites.md) — picks that direction's own art when the
    * manifest has it, else LEFT mirrors RIGHT's. */
   direction: DogSpriteDirection;
-  /** The shared 8-step environment clock (250ms/step) — used for looping actions instead
-   * of a from-scratch per-dog timer, and to pulse the skeleton. */
+  /** The environment clock only pulses a missing-art skeleton. */
   envAnimFrame: number;
   /** Screen-space ground/foot position — NOT a top-left corner (anchored by the manifest's
    * `anchorPixels`). */
@@ -38,6 +37,7 @@ export function DogSprite({
   manifest,
   sheets,
   renderStateOverride,
+  renderElapsedMs,
   direction,
   envAnimFrame,
   groundX,
@@ -57,18 +57,7 @@ export function DogSprite({
   // `clip` here is that action's own art (a directional copy has the same frame timing
   // as the `animations` clip dogStateMachine.ts computed dog.subPhase etc. against).
   const isOwnState = renderStateOverride === undefined;
-  let frameIndex: number;
-  if (isOwnState && dog.subPhase === 'REVERSE') {
-    frameIndex = reverseFrame(clip, dog.reverseFromFrame, dog.clipElapsedMs).index;
-  } else if (isOwnState && dog.subPhase === 'ENTER') {
-    frameIndex = forwardFrame(clip, dog.clipElapsedMs);
-  } else if (isOwnState && dog.subPhase === 'HOLD') {
-    frameIndex = clip.frames.length - 1;
-  } else {
-    // A plain looping action (or a ball-play pose override, which has no elapsed-time
-    // tracking of its own) — ride the shared env clock converted to ms.
-    frameIndex = forwardFrame(clip, envAnimFrame * (clip.frames[0]?.durationMs ?? 1));
-  }
+  const frameIndex = dogFrameIndex(clip, isOwnState ? dog.clipElapsedMs : renderElapsedMs ?? 0, isOwnState ? dog.subPhase : null, dog.reverseFromFrame);
   const scale = size / manifest.frameSize.width;
   const frame = clip.frames[frameIndex];
   // Every clip now points into one per-dog atlas (rows aren't on a frameSize pitch — the
