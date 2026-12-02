@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Canvas, Image as SkiaImage, Skia, useImage, type SkImage } from '@shopify/react-native-skia';
 import { SpriteFrame } from '../../game/core/entities/SpriteFrame';
-import { useCurrentShelter } from '../../dog/hooks/useCurrentShelter';
-import { fetchDogAssets, fetchShelterDetail, fetchShelterDogs } from '../../dog/api/shelters';
+import type { useShelterEntrance } from '../../dog/hooks/useShelterEntrance';
+import { fetchDogAssets } from '../../dog/api/shelters';
+import { ApiError } from '../../../shared/lib/apiClient';
 import { homeImages } from '../assets/images';
 import { fonts } from '../../../shared/lib/fonts';
 import { HomeSvg } from './HomeSvg';
 import type { HomeTabScreenNavigationProp } from '../../../app/navigation';
-import type { DogAssetClip, DogAssetManifest, ShelterDetail } from '../../dog/types';
+import type { DogAssetClip, DogAssetManifest } from '../../dog/types';
 
 const MAP_PREVIEW_HEIGHT = 162;
 
@@ -23,71 +24,61 @@ interface PreviewDog {
 // Figma "Card / Shelter entrance" (node 1:97): "맵은 PNG 미리보기이며, 실제 앱에서는 기존
 // 맵 씬으로 연결합니다" — keep the exported map preview, but draw the selected shelter's
 // own approved dog sprites over it instead of the two illustration-only sample dogs.
-export function ShelterEntranceCard() {
+export function ShelterEntranceCard({ resource }: { resource: ReturnType<typeof useShelterEntrance> }) {
   const navigation = useNavigation<HomeTabScreenNavigationProp>();
-  const { state } = useCurrentShelter();
-  const [shelter, setShelter] = useState<ShelterDetail | null>(null);
   const [previewDogs, setPreviewDogs] = useState<PreviewDog[]>([]);
+  const previewCache = useRef(new Map<string, PreviewDog>());
   const [mapWidth, setMapWidth] = useState(0);
   const mapImage = useImage(homeImages.mapPreview);
-  const shelterId = state.status === 'ready' ? state.shelterId : null;
+  const shelter = resource.data?.shelter;
+  const shelterId = resource.shelterId;
+  const dogs = resource.data?.dogs;
 
   useEffect(() => {
-    if (!shelterId) {
-      setShelter(null);
-      return;
-    }
     let cancelled = false;
-    fetchShelterDetail(shelterId).then(
-      ({ data }) => !cancelled && setShelter(data),
-      () => !cancelled && setShelter(null),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [shelterId]);
-
-  useEffect(() => {
-    if (!shelterId) {
-      setPreviewDogs([]);
-      return;
-    }
-    let cancelled = false;
-    setPreviewDogs([]);
-
-    (async () => {
+    if (!dogs) { setPreviewDogs([]); previewCache.current.clear(); return; }
+    const ids = new Set(dogs.map(dog => dog.id));
+    setPreviewDogs(previous => previous.filter(dog => ids.has(dog.id)));
+    for (const id of previewCache.current.keys()) if (!ids.has(id)) previewCache.current.delete(id);
+    Promise.all(dogs.map(async ({ id, manifest }) => {
+      const cached = previewCache.current.get(id);
+      if (cached?.manifest.id === manifest.id) return cached;
       try {
-        const { data: dogs } = await fetchShelterDogs(shelterId, { limit: 2 });
-        const sprites = await Promise.all(dogs.slice(0, 2).map(async dog => {
+        let current = manifest;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (attempt || Date.parse(current.expiresAt) - Date.now() < 5_000) current = (await fetchDogAssets(id)).data;
+          const clip = current.mapDirections?.DOWN?.IDLE ?? current.animations.IDLE ?? current.animations[current.fallbackAction];
+          if (!clip?.frames.length) return null;
           try {
-            const { data: manifest } = await fetchDogAssets(dog.id);
-            const clip = manifest.mapDirections?.DOWN?.IDLE
-              ?? manifest.animations.IDLE
-              ?? manifest.animations[manifest.fallbackAction];
-            if (!clip?.frames.length) return null;
             const data = await Skia.Data.fromURI(clip.spritesheetUrl);
             const image = Skia.Image.MakeImageFromEncoded(data);
-            return image ? { id: dog.id, manifest, clip, image } : null;
-          } catch {
-            // No unrelated placeholder: only dogs with this shelter's own sprite are shown.
-            return null;
-          }
-        }));
-        if (!cancelled) setPreviewDogs(sprites.filter((dog): dog is PreviewDog => dog !== null));
-      } catch {
-        if (!cancelled) setPreviewDogs([]);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [shelterId]);
+            if (image) return { id, manifest: current, clip, image };
+          } catch { /* Retry with a fresh URL for this same dog. */ }
+        }
+        return null;
+      } catch { return null; }
+    })).then(loaded => {
+      if (cancelled) return;
+      const previews = loaded.filter((dog): dog is PreviewDog => dog !== null);
+      previewCache.current = new Map(previews.map(dog => [dog.id, dog]));
+      setPreviewDogs(previews);
+    });
+    return () => { cancelled = true; };
+  }, [dogs, resource.data]);
 
   const goToShelterTab = () => navigation.navigate('보호소');
 
-  if (state.status === 'loading') {
+  if (resource.selectionLoading || resource.loading) {
     return <View style={[styles.card, styles.empty]} />;
+  }
+
+  if (resource.error && !shelter) {
+    const unavailable = resource.error instanceof ApiError && (resource.error.status === 403 || resource.error.status === 404);
+    return <View style={[styles.card, styles.empty]}>
+      <Text style={styles.emptyText}>{unavailable ? '지금은 이 보호소를 볼 수 없어요.' : '보호소 정보를 불러오지 못했어요.'}</Text>
+      <PrimaryButton label={unavailable ? '다른 보호소 선택하기' : '다시 불러오기'}
+        onPress={unavailable ? goToShelterTab : resource.refresh} style={styles.emptyButton} />
+    </View>;
   }
 
   if (!shelterId || !shelter) {
