@@ -56,7 +56,7 @@ export interface DogProfile extends DogSummary {
   introduction: string | null;
 }
 
-export type DogActionKey =
+export type LegacyDogActionKey =
   | 'IDLE'
   | 'WALK'
   | 'RUN'
@@ -65,6 +65,9 @@ export type DogActionKey =
   | 'BACK_OFF'
   | 'SIT'
   | 'LIE_DOWN';
+
+export type WarningActionKey = 'GROWL' | 'WARNING_BARK';
+export type DogActionKey = LegacyDogActionKey | WarningActionKey;
 
 export interface DogActionSetting {
   weight: number;
@@ -75,7 +78,7 @@ export interface DogActionSetting {
 }
 
 export interface DogBehaviorSettings {
-  actions: Record<DogActionKey, DogActionSetting>;
+  actions: Record<LegacyDogActionKey, DogActionSetting> & Partial<Record<WarningActionKey, DogActionSetting>>;
   approachDistanceTiles: number;
   personalSpaceTiles: number;
   reactionDelayMs: number;
@@ -98,10 +101,25 @@ export interface BallChaseInteraction {
   enabled: boolean;
   returnEnabled: boolean;
   reactionDelayMs: number;
+  maxChaseDurationMs?: number;
+  sniffDurationMs?: number;
+}
+
+export interface PersonWarningInteraction {
+  enabled: boolean;
+  triggerDistanceTiles: number;
+  reactionDelayMs: number;
+  growlDurationMs: number;
+  barkDurationMs: number;
+  maxDurationMs: number;
+  cooldownMs: number;
+  phases: { phase: WarningActionKey | 'FINISH'; preferredActions: DogActionKey[]; until: string }[];
+  actionMessages?: Partial<Record<WarningActionKey, string>>;
 }
 
 export interface DogInteractions {
   PERSON_GREETING?: PersonGreetingInteraction;
+  PERSON_WARNING?: PersonWarningInteraction;
   BALL_CHASE?: BallChaseInteraction;
 }
 
@@ -145,6 +163,7 @@ export type DogSpriteDirection = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT';
 export interface DogAssetManifest {
   id: string;
   availableActions: DogActionKey[];
+  actionMessages?: Partial<Record<DogActionKey, string>>;
   fallbackAction: DogActionKey;
   frameSize: { width: number; height: number };
   anchorPixels: { x: number; y: number };

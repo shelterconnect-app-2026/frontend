@@ -103,9 +103,7 @@ test('backs off once inside personal space, after the reaction delay, when BACK_
     agent = tickDog(agent, settings, 0.1, closePlayer, bounds, noObstacles);
   }
   expect(agent.state).not.toBe('BACK_OFF'); // still within reactionDelayMs
-  for (let i = 0; i < 10; i++) {
-    agent = tickDog(agent, settings, 0.1, closePlayer, bounds, noObstacles);
-  }
+  agent = tickDog(agent, settings, 0.1, closePlayer, bounds, noObstacles);
   expect(agent.state).toBe('BACK_OFF');
 });
 
@@ -145,7 +143,7 @@ test('does not re-enter BACK_OFF while its cooldown is still active', () => {
   let agent = createDogAgent(100, 100);
   const closePlayer = { x: 110, y: 100 };
   // Trigger BACK_OFF once, then let it finish (player steps just outside personalSpace).
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     agent = tickDog(agent, settings, 0.1, closePlayer, bounds, noObstacles);
   }
   expect(agent.state).toBe('BACK_OFF');

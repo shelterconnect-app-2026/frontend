@@ -54,7 +54,9 @@ test('the ball rests (and the dog wanders) until the player comes close', () => 
   const settings = makeSettings();
   const far = tickBallPlay(createBallPlayState(40, 40), { x: 40, y: 40 }, 'DOWN', settings, player, hand(player), 0.05, bounds, noObstacles);
   expect(isBallPlayActive(far.state)).toBe(false);
-  const near = tickBallPlay(createBallPlayState(dogAt.x, dogAt.y), dogAt, 'DOWN', settings, player, hand(player), 0.05, bounds, noObstacles);
+  const pending = tickBallPlay(createBallPlayState(dogAt.x, dogAt.y), dogAt, 'DOWN', settings, player, hand(player), 0.05, bounds, noObstacles);
+  expect(pending.state.phase).toBe('REST');
+  const near = tickBallPlay(pending.state, dogAt, 'DOWN', settings, player, hand(player), 0.15, bounds, noObstacles);
   expect(near.state.phase).toBe('FETCH');
 });
 

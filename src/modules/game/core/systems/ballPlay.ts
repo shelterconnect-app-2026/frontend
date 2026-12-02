@@ -1,6 +1,7 @@
 import { type Bounds, type Point, type Rect, pointFree, stepMovement } from './movement';
 import { DOG_RADIUS, TILE_SIZE_MAP_UNITS, type DogState } from './dogStateMachine';
-import type { DogBehaviorSettings, DogSpriteDirection } from '../../../dog/types';
+import type { BallChaseInteraction, DogAssetManifest, DogBehaviorSettings, DogSpriteDirection } from '../../../dog/types';
+import { actionClip } from './spritePlayback';
 
 // Ball play, ported from the shelter-connect prototype (work/mobile-concept/ball-play.js +
 // natural-dogs.js): the dog fetches the ball and brings it over, the player takes it (공 받기),
@@ -34,6 +35,10 @@ export interface BallPlayState {
   returnTarget: Point | null;
   playerAction: PlayerBallAction | null;
   playerActionMs: number;
+  nearbyMs: number;
+  blockedMs: number;
+  /** Wait for a new approach after a failed/completed fetch instead of retrying every tick. */
+  waitForLeave: boolean;
 }
 
 // --- Distances (map units) ---
@@ -60,7 +65,7 @@ const BALL_REST_OFFSET = { x: 28, y: -8 };
 export function createBallPlayState(dogX = 0, dogY = 0): BallPlayState {
   const x = dogX + BALL_REST_OFFSET.x;
   const y = dogY + BALL_REST_OFFSET.y;
-  return { phase: 'REST', ballX: x, ballY: y, shadowY: y + 4, phaseMs: 0, from: { x, y }, landing: null, returnTarget: null, playerAction: null, playerActionMs: 0 };
+  return { phase: 'REST', ballX: x, ballY: y, shadowY: y + 4, phaseMs: 0, from: { x, y }, landing: null, returnTarget: null, playerAction: null, playerActionMs: 0, nearbyMs: 0, blockedMs: 0, waitForLeave: false };
 }
 
 /** The ball game owns the dog (and the player's gesture) while it isn't resting. */
@@ -150,15 +155,16 @@ export function startThrow(state: BallPlayState, hand: Point, throwTarget: { tar
 }
 
 /** The dog's pose while the ball game drives it (REST → null: the wandering FSM decides). */
-export function ballDogPose(state: BallPlayState, settings: DogBehaviorSettings): DogState | null {
-  const run: DogState = settings.actions.RUN.weight > 0 ? 'RUN' : 'WALK';
+export function ballDogPose(state: BallPlayState, settings: DogBehaviorSettings, manifest: DogAssetManifest | null = null): DogState | null {
+  const has = (action: DogState) => manifest === null || actionClip(manifest, action) !== null;
+  const run: DogState = settings.actions.RUN.weight > 0 && has('RUN') ? 'RUN' : has('WALK') ? 'WALK' : 'IDLE';
   switch (state.phase) {
     case 'FETCH':
       return run;
     case 'FLIGHT':
       return state.phaseMs > DOG_STARTS_AFTER_MS ? run : 'IDLE';
     case 'PICK':
-      return 'SNIFF';
+      return has('SNIFF') ? 'SNIFF' : 'IDLE';
     case 'RETURN':
       return 'WALK';
     case 'REST':
@@ -168,8 +174,23 @@ export function ballDogPose(state: BallPlayState, settings: DogBehaviorSettings)
   }
 }
 
+/** FLIGHT holds IDLE briefly before the chase pose actually starts. */
+export function ballPoseElapsedMs(state: BallPlayState): number {
+  return state.phase === 'FLIGHT' && state.phaseMs > DOG_STARTS_AFTER_MS ? state.phaseMs - DOG_STARTS_AFTER_MS : state.phaseMs;
+}
+
 function walkToward(dog: Point, target: Point, tilesPerSecond: number, dt: number, bounds: Bounds, obstacles: Rect[]): Point {
-  return stepMovement({ x: dog.x, y: dog.y, dx: target.x - dog.x, dy: target.y - dog.y, speed: tilesPerSecond * TILE_SIZE_MAP_UNITS, dt, radius: DOG_RADIUS, bounds, obstacles });
+  return stepMovement({ x: dog.x, y: dog.y, dx: target.x - dog.x, dy: target.y - dog.y, speed: Math.min(tilesPerSecond * TILE_SIZE_MAP_UNITS, dist(dog, target) / dt), dt, radius: DOG_RADIUS, bounds, obstacles });
+}
+
+export function cancelBallPlay(dog: Point): BallPlayState {
+  return { ...createBallPlayState(dog.x, dog.y), waitForLeave: true };
+}
+
+export interface BallPlayOptions {
+  manifest?: DogAssetManifest | null;
+  interaction?: BallChaseInteraction;
+  allowStart?: boolean;
 }
 
 function fetchStandPoint(ball: Point, dog: Point): Point {
@@ -192,10 +213,15 @@ export function tickBallPlay(
   bounds: Bounds,
   obstacles: Rect[],
   dogScale = 1,
+  options: BallPlayOptions = {},
 ): { state: BallPlayState; dogPos: Point } {
   const dtMs = dt * 1000;
   const walkSpeed = settings.actions.WALK.speedTilesPerSecond;
-  const runSpeed = settings.actions.RUN.weight > 0 ? settings.actions.RUN.speedTilesPerSecond : walkSpeed;
+  const hasWalk = !options.manifest || actionClip(options.manifest, 'WALK') !== null;
+  const runSpeed = settings.actions.RUN.weight > 0 && (!options.manifest || actionClip(options.manifest, 'RUN')) ? settings.actions.RUN.speedTilesPerSecond : walkSpeed;
+  if (!settings.ballPlay.chaseEnabled || !hasWalk || walkSpeed <= 0) {
+    return { state: cancelBallPlay(dog), dogPos: dog };
+  }
   let next: BallPlayState = { ...state, phaseMs: state.phaseMs + dtMs };
   let dogPos = dog;
 
@@ -205,7 +231,7 @@ export function tickBallPlay(
   }
 
   const toPhase = (phase: BallPhase, patch: Partial<BallPlayState> = {}) => {
-    next = { ...next, ...patch, phase, phaseMs: 0 };
+    next = { ...next, ...patch, phase, phaseMs: 0, blockedMs: 0 };
   };
   const carry = (rate: number) => {
     const mouth = mouthPoint(dogPos, dogFacing, dogScale);
@@ -216,13 +242,16 @@ export function tickBallPlay(
     if (d > 0.001) next = { ...next, ballX: next.ballX + (dx / d) * step, ballY: next.ballY + (dy / d) * step };
   };
   const dropAtDog = () => {
-    const rest = createBallPlayState(dogPos.x, dogPos.y);
-    next = { ...rest, playerAction: next.playerAction, playerActionMs: next.playerActionMs };
+    next = cancelBallPlay(dogPos);
   };
 
   switch (next.phase) {
     case 'REST': {
-      if (settings.ballPlay.chaseEnabled && dist(player, dog) < ENGAGE_DISTANCE) {
+      const inside = dist(player, dog) < ENGAGE_DISTANCE;
+      if (!inside) next = { ...next, nearbyMs: 0, waitForLeave: false };
+      else if (!next.waitForLeave && options.allowStart !== false) next = { ...next, nearbyMs: next.nearbyMs + dtMs };
+      else next = { ...next, nearbyMs: 0 };
+      if (inside && !next.waitForLeave && options.allowStart !== false && next.nearbyMs >= settings.ballPlay.reactionDelayMs) {
         toPhase('FETCH', { landing: null });
       }
       break;
@@ -238,7 +267,7 @@ export function tickBallPlay(
       break;
     }
     case 'PICK': {
-      if (next.phaseMs >= PICK_MS) {
+      if (next.phaseMs >= (options.interaction?.sniffDurationMs ?? PICK_MS)) {
         if (settings.ballPlay.returnEnabled) {
           toPhase('RETURN', { shadowY: null, returnTarget: null });
         } else {
@@ -287,7 +316,8 @@ export function tickBallPlay(
       break;
     }
     case 'FLIGHT': {
-      const landing = next.landing as Point;
+      const landing = next.landing;
+      if (!landing) { dropAtDog(); break; }
       const t = Math.min(1, next.phaseMs / FLIGHT_MS);
       next = {
         ...next,
@@ -301,6 +331,11 @@ export function tickBallPlay(
       if (t >= 1) toPhase('FETCH', { ballX: landing.x, ballY: landing.y, shadowY: landing.y + 4 });
       break;
     }
+  }
+  if (next.phase === 'FETCH' || next.phase === 'RETURN') {
+    const blockedMs = dist(dog, dogPos) < 0.001 ? next.blockedMs + dtMs : 0;
+    next = { ...next, blockedMs };
+    if (blockedMs >= 1500 || next.phaseMs >= (options.interaction?.maxChaseDurationMs ?? 15000)) dropAtDog();
   }
   return { state: next, dogPos };
 }

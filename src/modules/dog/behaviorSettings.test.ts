@@ -27,4 +27,12 @@ describe('normalizeBehavior demoBallPlay', () => {
     const enabled = { ...base, interactions: { BALL_CHASE: { enabled: true, returnEnabled: false, reactionDelayMs: 200 } } } as DogBehavior;
     expect(normalizeBehavior(enabled, { demoBallPlay: true }).settings.ballPlay.returnEnabled).toBe(false);
   });
+  it('preserves an explicitly disabled BALL_CHASE even on DEFAULT dogs', () => {
+    const disabled = { ...base, interactions: { BALL_CHASE: { enabled: false, returnEnabled: false, reactionDelayMs: 800 } } } as DogBehavior;
+    expect(normalizeBehavior(disabled, { demoBallPlay: true }).settings.ballPlay).toEqual({ chaseEnabled: false, returnEnabled: false, reactionDelayMs: 800 });
+  });
+  it('does not enable demo fetch for a dog with a warning recipe', () => {
+    const warning = { ...base, interactions: { PERSON_WARNING: { enabled: true } } } as DogBehavior;
+    expect(normalizeBehavior(warning, { demoBallPlay: true }).settings.ballPlay.chaseEnabled).toBe(false);
+  });
 });

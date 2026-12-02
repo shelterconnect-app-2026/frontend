@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
+import { AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { useIsFocused, useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, BookOpen, ChevronDown, Heart, MoreHorizontal, Send, X } from 'lucide-react-native';
 import { Skia } from '@shopify/react-native-skia';
@@ -9,6 +9,7 @@ import { getDogPreviewArt } from './api/dogAssetPreviewCache';
 import { fetchDogAssets } from './api/shelters';
 import { GardenScene, type GardenDogArt } from './garden/GardenScene';
 import { fonts } from '../../shared/lib/fonts';
+import { animationFrameIndex } from '../../shared/lib/animationFrame';
 import { TOPICS } from './console/topics';
 import { useDogChat } from './hooks/useDogChat';
 import { useDogSaved } from './hooks/useDogSaved';
@@ -34,6 +35,12 @@ export function ChatScreen() {
   const arrivalProgress = useSharedValue(0);
   const [arrivalActive, setArrivalActive] = useState(false);
   const reduceMotion = useReducedMotion();
+  const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const listener = AppState.addEventListener('change', value => setAppActive(value === 'active'));
+    return () => listener.remove();
+  }, []);
   const [draft, setDraft] = useState('');
   const [menu, setMenu] = useState(false);
   const [history, setHistory] = useState(false);
@@ -94,11 +101,12 @@ export function ChatScreen() {
   }, [arrivalProgress, dogArt, artLoading, params.dogId, reduceMotion]);
 
   useEffect(() => {
-    if (!dogArt || dogArt.clip.frames.length < 2) return;
-    const duration = dogArt.clip.frames[0]?.durationMs ?? 250;
-    const timer = setInterval(() => setFrameIndex(index => (index + 1) % dogArt.clip.frames.length), Math.max(90, duration));
+    setFrameIndex(0);
+    if (!focused || !appActive || reduceMotion || !dogArt || dogArt.clip.frames.length < 2 || dogArt.clip.frames.some(frame => frame.durationMs <= 0 || !Number.isFinite(frame.durationMs))) return;
+    const started = Date.now();
+    const timer = setInterval(() => setFrameIndex(animationFrameIndex(dogArt.clip, Date.now() - started)), 33);
     return () => clearInterval(timer);
-  }, [dogArt]);
+  }, [dogArt, focused, appActive, reduceMotion]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 1800);

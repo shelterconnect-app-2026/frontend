@@ -1,4 +1,27 @@
 import type { DogActionKey, DogAssetClip, DogAssetManifest, DogSpriteDirection } from '../../../dog/types';
+import { animationFrameIndex } from '../../../../shared/lib/animationFrame';
+
+/** Reject unusable frames before either the state machine or renderer consumes them. */
+export function validClip(clip: DogAssetClip | undefined): clip is DogAssetClip {
+  return !!clip && clip.frames.length > 0 && clip.frames.every(frame =>
+    Number.isFinite(frame.durationMs) && frame.durationMs > 0 &&
+    Number.isFinite(frame.x) && Number.isFinite(frame.y) && frame.x >= 0 && frame.y >= 0 &&
+    frame.width > 0 && frame.height > 0,
+  );
+}
+
+export function actionClip(manifest: DogAssetManifest | null, action: DogActionKey): DogAssetClip | null {
+  if (!manifest || !manifest.availableActions.includes(action)) return null;
+  const candidates = [manifest.animations[action], ...Object.values(manifest.mapDirections ?? {}).map(dir => dir?.[action])];
+  return candidates.find(validClip) ?? null;
+}
+
+/** Per-action elapsed time, independent of the environment's eight-frame water cycle. */
+export function dogFrameIndex(clip: DogAssetClip, elapsedMs: number, phase: 'ENTER' | 'HOLD' | 'REVERSE' | null, reverseFrom = 0): number {
+  if (phase === 'REVERSE') return reverseFrame(clip, reverseFrom, elapsedMs).index;
+  if (phase === 'HOLD') return clip.frames.length - 1;
+  return forwardFrame(phase === 'ENTER' && clip.loop ? { ...clip, loop: false } : clip, elapsedMs);
+}
 
 // Ported from the backend team's own reference implementation
 // (core/assets/dog/real-v1/reference-playback.ts, docs/dog-action-playback-spec.md v2) —
@@ -18,21 +41,7 @@ export function clipDurationMs(clip: DogAssetClip, uptoFrameIndex?: number): num
 
 /** Current frame index for forward playback: loops if `clip.loop`, else holds on the last frame. */
 export function forwardFrame(clip: DogAssetClip, elapsedMs: number): number {
-  const total = clip.frames.reduce((sum, f) => sum + f.durationMs, 0);
-  if (!clip.frames.length || total <= 0) {
-    throw new Error('Invalid animation clip');
-  }
-  let remaining = Math.max(0, elapsedMs);
-  if (clip.loop) {
-    remaining %= total;
-  }
-  for (let i = 0; i < clip.frames.length; i++) {
-    if (remaining < clip.frames[i].durationMs) {
-      return i;
-    }
-    remaining -= clip.frames[i].durationMs;
-  }
-  return clip.frames.length - 1;
+  return animationFrameIndex(clip, elapsedMs);
 }
 
 /**
@@ -108,17 +117,17 @@ export function selectDirectionalClip(
       continue;
     }
     const direct = manifest.mapDirections?.[direction]?.[key];
-    if (direct) {
+    if (validClip(direct)) {
       return { action: key, clip: direct, flipX: false };
     }
     if (direction === 'LEFT') {
       const right = manifest.mapDirections?.RIGHT?.[key];
-      if (right) {
+      if (validClip(right)) {
         return { action: key, clip: right, flipX: true };
       }
     }
     const legacy = manifest.animations[key];
-    if (legacy) {
+    if (validClip(legacy)) {
       return { action: key, clip: legacy, flipX: direction === 'LEFT' };
     }
   }

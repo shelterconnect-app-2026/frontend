@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { StackActions, useIsFocused, useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -26,19 +26,20 @@ import { usePropImages } from './core/assets/usePropImages';
 import { DogSprite } from './core/entities/DogSprite';
 import { loadDogSheets, loadFreshDogSheets, type DogSheets } from './core/assets/loadDogSheets';
 import { SpriteFrame } from './core/entities/SpriteFrame';
-import { createDogAgent, tickDog, type DogAgent, type DogState } from './core/systems/dogStateMachine';
+import { createDogAgent, type DogAgent } from './core/systems/dogStateMachine';
+import { DOG_STATE_LABELS, tickDogMotion } from './core/systems/dogMotion';
 import { movementFacing } from './core/systems/spritePlayback';
 import type { DogSpriteDirection } from '../dog/types';
 import {
   ballControl,
   ballDogPose,
+  ballPoseElapsedMs,
   createBallPlayState,
   findThrowTarget,
   isBallPlayActive,
   startReceive,
   BASE_DOG_SIZE,
   startThrow,
-  tickBallPlay,
   type BallPlayState,
 } from './core/systems/ballPlay';
 import { BallSprite } from './core/entities/BallSprite';
@@ -110,17 +111,6 @@ const DEFAULT_DOG_FACING: DogSpriteDirection = 'DOWN';
 
 // A small "what's this dog doing" label floated over each dog — ball-play gets its own
 // wording (the phase already reads as more specific than the borrowed IDLE/SNIFF pose).
-const DOG_STATE_LABELS: Record<DogState, string> = {
-  IDLE: '쉬는 중',
-  WALK: '산책 중',
-  RUN: '신나게 뛰는 중',
-  SNIFF: '냄새 맡는 중',
-  TAIL_WAG: '꼬리 흔드는 중',
-  BACK_OFF: '뒷걸음질 치는 중',
-  SIT: '앉아있음',
-  LIE_DOWN: '누워있음',
-};
-
 // Prototype wording (natural-dogs.js dogActivity) for the dog's label while the ball game runs.
 const BALL_PLAY_LABELS: Record<BallPlayState['phase'], string> = {
   REST: '',
@@ -134,11 +124,11 @@ const BALL_PLAY_LABELS: Record<BallPlayState['phase'], string> = {
   FLIGHT: '공 쫓아가기',
 };
 
-function dogStatusLabel(dog: DogAgent, ball: BallPlayState | undefined, ballActive: boolean): string {
+function dogStatusLabel(dog: DogAgent, ball: BallPlayState | undefined, ballActive: boolean, meta?: DogWithBehavior): string {
   if (ballActive && ball) {
     return BALL_PLAY_LABELS[ball.phase];
   }
-  return DOG_STATE_LABELS[dog.state];
+  return meta?.manifest?.actionMessages?.[dog.state] ?? DOG_STATE_LABELS[dog.state];
 }
 
 // ponytail: JS-thread requestAnimationFrame loop, not a Reanimated UI-thread worklet —
@@ -149,6 +139,11 @@ export function GameScreen() {
   const insets = useSafeAreaInsets();
   const { params } = useRoute<RouteProp<RootStackParamList, 'Game'>>();
   const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const listener = AppState.addEventListener('change', state => setAppActive(state === 'active'));
+    return () => listener.remove();
+  }, []);
   const [mapAssetFailed, setMapAssetFailed] = useState(false);
   const onMapAssetError = useCallback(() => setMapAssetFailed(true), []);
   const ground = useImage(groundImage, onMapAssetError);
@@ -235,12 +230,12 @@ export function GameScreen() {
       setDogSheets(sheets);
       setDogsSpawned(true);
       setDogMeta(dogs);
-      setDogs(
-        shelterDogs.dogs.map((_, i) => {
-          const slot = mapLayout.slots[i % mapLayout.slots.length];
-          return createDogAgent(slot.x, slot.y);
-        }),
-      );
+      const spawnedDogs = shelterDogs.dogs.map((_, i) => {
+        const slot = mapLayout.slots[i % mapLayout.slots.length];
+        return createDogAgent(slot.x, slot.y);
+      });
+      dogsRef.current = spawnedDogs;
+      setDogs(spawnedDogs);
       ballStatesRef.current = shelterDogs.dogs.map((_, i) => {
         const slot = mapLayout.slots[i % mapLayout.slots.length];
         return createBallPlayState(slot.x, slot.y);
@@ -252,6 +247,11 @@ export function GameScreen() {
   }, [shelterDogs]);
 
   useEffect(() => {
+    if (!focused || !appActive) {
+      direction.current = { dx: 0, dy: 0 };
+      isMoving.current = false;
+      return;
+    }
     let raf: number;
     let last = Date.now();
     let animAccumulator = 0;
@@ -314,50 +314,25 @@ export function GameScreen() {
         setPlayer(moved);
       }
 
-      setDogs(prevDogs => {
+      {
+        const prevDogs = dogsRef.current;
+        let ballOwner = ballStatesRef.current.findIndex(isBallPlayActive);
         const nextDogs = prevDogs.map((agent, i) => {
           if (!dogMeta[i]) {
             return agent;
           }
-          const settings = dogMeta[i].behavior.settings;
           const ball = ballStatesRef.current[i] ?? createBallPlayState(agent.x, agent.y);
-          // The ball game and the wandering FSM never drive the same dog in the same tick: while a
-          // game is running (any phase but REST) tickDog just doesn't run, and it resumes where it
-          // left off afterwards. REST only watches for the player coming close.
+          // One coordinator owns warning, greeting, ball play and normal behavior.
           const hand = {
             x: playerPosRef.current.x + PLAYER_SPRITE_OFFSET.x + (facingLeft.current ? -HAND_OFFSET.x : HAND_OFFSET.x),
             y: playerPosRef.current.y + PLAYER_SPRITE_OFFSET.y + HAND_OFFSET.y,
           };
-          const result = tickBallPlay(
-            ball,
-            { x: agent.x, y: agent.y },
-            dogFacingRef.current[i] ?? DEFAULT_DOG_FACING,
-            settings,
-            playerPosRef.current,
-            hand,
-            dt,
-            mapLayout.bounds,
-            mapLayout.obstacles,
-            DOG_SCALE,
-          );
-          ballStatesRef.current[i] = result.state;
-          if (isBallPlayActive(result.state)) {
-            return { ...agent, x: result.dogPos.x, y: result.dogPos.y };
-          }
-          // Each dog's own /assets manifest (bundled real-v1 art if it has none). The behavior
-          // values are the backend's, as served — no local weight overrides — so each dog moves
-          // by its own settings and PERSON_GREETING recipe (docs/trait-selected-sprites.md).
-          return tickDog(
-            agent,
-            settings,
-            dt,
-            playerPosRef.current,
-            mapLayout.bounds,
-            mapLayout.obstacles,
-            Math.random,
-            dogMeta[i].manifest ?? localDogAssetManifest,
-            dogMeta[i].behavior.interactions?.PERSON_GREETING ?? null,
-          );
+          const result = tickDogMotion(agent, ball, dogMeta[i].behavior, dogMeta[i].manifest ?? localDogAssetManifest,
+            playerPosRef.current, hand, dogFacingRef.current[i] ?? DEFAULT_DOG_FACING,
+            dt, mapLayout.bounds, mapLayout.obstacles, DOG_SCALE, ballOwner < 0 || ballOwner === i);
+          ballStatesRef.current[i] = result.ball;
+          if (isBallPlayActive(result.ball)) ballOwner = i;
+          return result.dog;
         });
         // Actual displacement, not a target point — a dog blocked by an obstacle isn't
         // really moving, so it shouldn't animate as if it is (this also naturally covers
@@ -367,15 +342,15 @@ export function GameScreen() {
           const previous = dogFacingRef.current[i] ?? DEFAULT_DOG_FACING;
           const phase = ballStatesRef.current[i]?.phase;
           // A dog waiting with / for the ball turns toward the player (prototype faceBallPlayer).
-          if (phase === 'OFFER' || phase === 'RECEIVING' || phase === 'READY' || phase === 'WINDUP') {
+          if (agent.warning || agent.warningPendingMs !== null || phase === 'OFFER' || phase === 'RECEIVING' || phase === 'READY' || phase === 'WINDUP') {
             return movementFacing(playerPosRef.current.x - agent.x, playerPosRef.current.y - agent.y, previous);
           }
           const backwards = agent.state === 'BACK_OFF' && !isBallPlayActive(ballStatesRef.current[i] ?? createBallPlayState());
           return movementFacing(agent.x - prevDogs[i].x, agent.y - prevDogs[i].y, previous, backwards);
         });
         dogsRef.current = nextDogs;
-        return nextDogs;
-      });
+        setDogs(nextDogs);
+      }
 
       // Water/grass/reeds animate on the 250ms environment clock.
       animAccumulator += dt * 1000;
@@ -400,7 +375,7 @@ export function GameScreen() {
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [dogMeta]);
+  }, [dogMeta, focused, appActive]);
 
   // Camera follows the player, clamped so its view never shows past the map edge.
   const cameraLeft = clamp(
@@ -465,7 +440,8 @@ export function GameScreen() {
           dog={dog}
           manifest={dogMeta[i]?.manifest ?? localDogAssetManifest}
           sheets={dogSheets[i] ?? {}}
-          renderStateOverride={ball && dogMeta[i] ? ballDogPose(ball, dogMeta[i].behavior.settings) ?? undefined : undefined}
+          renderStateOverride={ball && dogMeta[i] ? ballDogPose(ball, dogMeta[i].behavior.settings, dogMeta[i].manifest ?? localDogAssetManifest) ?? undefined : undefined}
+          renderElapsedMs={ball ? ballPoseElapsedMs(ball) : undefined}
           direction={facing}
           envAnimFrame={animFrame}
           groundX={toScreenX(dog.x + DOG_SPRITE_OFFSET.x)}
@@ -475,7 +451,7 @@ export function GameScreen() {
       ),
     });
 
-    const labelText = dogStatusLabel(dog, ball, ballActive);
+    const labelText = dogStatusLabel(dog, ball, ballActive, dogMeta[i]);
     if (labelText) {
       // Same depth, pushed right after the dog: Array.prototype.sort is stable, so this
       // still draws just after (on top of) that dog once sorted.
