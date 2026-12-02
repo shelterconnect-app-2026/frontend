@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { StackActions, useIsFocused, useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Canvas,
@@ -49,6 +49,8 @@ import { useShelterDogs, type DogWithBehavior } from '../dog/hooks/useShelterDog
 import { cacheDogPreviewArt } from '../dog/api/dogAssetPreviewCache';
 import { fetchDogAssets } from '../dog/api/shelters';
 import { displayDogName } from '../dog/displayDogName';
+import { ShelterEntryLoading } from './components/ShelterEntryLoading';
+import { useSceneEntry } from './hooks/useSceneEntry';
 import type { RootStackParamList } from '../../app/navigation';
 
 const DOG_DISPLAY_SIZE = 27;
@@ -146,21 +148,24 @@ export function GameScreen() {
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
   const { params } = useRoute<RouteProp<RootStackParamList, 'Game'>>();
-  const ground = useImage(groundImage);
-  const grass = useImage(grassSheet);
-  const reeds = useImage(reedsSheet);
-  const playerSheet = useImage(playerWalkSheet);
-  const props = usePropImages(propImages);
+  const focused = useIsFocused();
+  const [mapAssetFailed, setMapAssetFailed] = useState(false);
+  const onMapAssetError = useCallback(() => setMapAssetFailed(true), []);
+  const ground = useImage(groundImage, onMapAssetError);
+  const grass = useImage(grassSheet, onMapAssetError);
+  const reeds = useImage(reedsSheet, onMapAssetError);
+  const playerSheet = useImage(playerWalkSheet, onMapAssetError);
+  const props = usePropImages(propImages, onMapAssetError);
   // Fixed-size array from a module constant — same reasoning as usePropImages.
   const waterFrames = [
-    useImage(waterFullMapFrames[0]),
-    useImage(waterFullMapFrames[1]),
-    useImage(waterFullMapFrames[2]),
-    useImage(waterFullMapFrames[3]),
-    useImage(waterFullMapFrames[4]),
-    useImage(waterFullMapFrames[5]),
-    useImage(waterFullMapFrames[6]),
-    useImage(waterFullMapFrames[7]),
+    useImage(waterFullMapFrames[0], onMapAssetError),
+    useImage(waterFullMapFrames[1], onMapAssetError),
+    useImage(waterFullMapFrames[2], onMapAssetError),
+    useImage(waterFullMapFrames[3], onMapAssetError),
+    useImage(waterFullMapFrames[4], onMapAssetError),
+    useImage(waterFullMapFrames[5], onMapAssetError),
+    useImage(waterFullMapFrames[6], onMapAssetError),
+    useImage(waterFullMapFrames[7], onMapAssetError),
   ];
 
   const shelterDogs = useShelterDogs(params.shelterId);
@@ -184,6 +189,7 @@ export function GameScreen() {
   const [dogMeta, setDogMeta] = useState<DogWithBehavior[]>([]);
   const [dogSheets, setDogSheets] = useState<DogSheets[]>([]);
   const [dogsSpawned, setDogsSpawned] = useState(false);
+  const [spriteLoadFailed, setSpriteLoadFailed] = useState(false);
   const [animFrame, setAnimFrame] = useState(0);
   const [playerAnimStep, setPlayerAnimStep] = useState(0);
   const isMoving = useRef(false);
@@ -206,6 +212,7 @@ export function GameScreen() {
       return;
     }
     let cancelled = false;
+    setSpriteLoadFailed(false);
     Promise.all(
       shelterDogs.dogs.map(dog =>
         dog.manifest
@@ -215,6 +222,9 @@ export function GameScreen() {
     ).then(loaded => {
       if (cancelled) {
         return;
+      }
+      if (loaded.some(result => !Object.keys(result.sheets).length || !Object.values(result.sheets).every(Boolean))) {
+        throw new Error('강아지 도트를 불러오지 못했어요.');
       }
       // A re-issued manifest has new URLs, and the sheets are keyed by them.
       const dogs = shelterDogs.dogs.map((dog, index) => ({ ...dog, manifest: loaded[index].manifest }));
@@ -235,7 +245,7 @@ export function GameScreen() {
         const slot = mapLayout.slots[i % mapLayout.slots.length];
         return createBallPlayState(slot.x, slot.y);
       });
-    });
+    }).catch(() => { if (!cancelled) setSpriteLoadFailed(true); });
     return () => {
       cancelled = true;
     };
@@ -566,7 +576,11 @@ export function GameScreen() {
 
   // Throw / receive gesture: the prototype's push / pull frames, feet kept where the walk frame's are.
   const gesture = ballStatesRef.current.find(ball => ball.playerAction !== null) ?? null;
-  const gestureSheet = useImage(playerActionsSheet);
+  const gestureSheet = useImage(playerActionsSheet, onMapAssetError);
+  const mapReady = Boolean(ground && grass && reeds && playerSheet && gestureSheet)
+    && waterFrames.every(Boolean) && Object.values(props).every(Boolean);
+  const entry = useSceneEntry(dogsSpawned && mapReady,
+    shelterDogs.status === 'error' || mapAssetFailed || spriteLoadFailed, focused);
   if (gesture?.playerAction && gestureSheet) {
     const size = PLAYER_DISPLAY_SIZE * scale * (PLAYER_ACTION_CELL / PLAYER_FRAME_SIZE);
     const frame = Math.min(PLAYER_ACTION_FRAMES - 1, Math.floor((gesture.playerActionMs / PLAYER_ACTION_MS[gesture.playerAction]) * PLAYER_ACTION_FRAMES));
@@ -609,7 +623,9 @@ export function GameScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={{ width: viewportWidth, height: viewportHeight }}>
+      <View style={{ width: viewportWidth, height: viewportHeight }}
+        accessibilityElementsHidden={entry.visible}
+        importantForAccessibility={entry.visible ? 'no-hide-descendants' : 'auto'}>
         <Canvas style={{ width: viewportWidth, height: viewportHeight }}>
           {ground && (
             <SkiaImage
@@ -677,13 +693,6 @@ export function GameScreen() {
             <Text style={styles.throwButtonText}>{ballButton.label}</Text>
           </Pressable>
         )}
-        {shelterDogs.status !== 'error' && !dogsSpawned && (
-          <View style={styles.loadingScreen}>
-            <ActivityIndicator size="large" color="#b19bc2" />
-            <Text style={styles.loadingTitle}>운동장에 들어가는 중…</Text>
-            <Text style={styles.loadingText}>친구들을 불러오고 있어요</Text>
-          </View>
-        )}
         {shelterDogs.status === 'error' && (
           <View style={styles.statusBanner}>
             <Text style={styles.statusText}>강아지를 못 불러왔어요: {shelterDogs.message}</Text>
@@ -693,6 +702,9 @@ export function GameScreen() {
           </View>
         )}
       </View>
+      {entry.visible && <ShelterEntryLoading shelterName={params.shelterName} failed={entry.failed}
+        onBack={() => navigation.goBack()}
+        onRetry={() => navigation.dispatch(StackActions.replace('Game', params))} />}
     </View>
   );
 }
@@ -752,22 +764,6 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 17,
     fontWeight: '700',
-  },
-  loadingScreen: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    backgroundColor: '#f6f1fa',
-  },
-  loadingTitle: {
-    color: '#4a3d55',
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  loadingText: {
-    color: '#8a7d96',
-    fontSize: 14,
   },
   statusBanner: {
     position: 'absolute',
