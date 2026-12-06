@@ -33,9 +33,9 @@ export function createShelterEntranceLoader(shelterId: string | null) {
 }
 
 export function useShelterEntrance() {
-  const { state } = useCurrentShelter();
+  const { state, retry: retrySelection } = useCurrentShelter();
   const shelterId = state.status === 'ready' ? state.shelterId : null;
   const load = useMemo(() => createShelterEntranceLoader(shelterId), [shelterId]);
   const resource = useForegroundResource(shelterId ?? 'none', load, { enabled: !!shelterId });
-  return { ...resource, shelterId, selectionLoading: state.status === 'loading' };
+  return { ...resource, shelterId, selectionLoading: state.status === 'loading', selectionError: state.status === 'error', retrySelection };
 }
