@@ -5,6 +5,7 @@ import { Canvas, Image as SkiaImage, Skia, useImage, type SkImage } from '@shopi
 import { SpriteFrame } from '../../game/core/entities/SpriteFrame';
 import type { useShelterEntrance } from '../../dog/hooks/useShelterEntrance';
 import { fetchDogAssets } from '../../dog/api/shelters';
+import { cacheDogIdleArt } from '../../dog/api/dogAssetPreviewCache';
 import { ApiError } from '../../../shared/lib/apiClient';
 import { homeImages } from '../assets/images';
 import { fonts } from '../../../shared/lib/fonts';
@@ -52,7 +53,10 @@ export function ShelterEntranceCard({ resource }: { resource: ReturnType<typeof 
           try {
             const data = await Skia.Data.fromURI(clip.spritesheetUrl);
             const image = Skia.Image.MakeImageFromEncoded(data);
-            if (image) return { id, manifest: current, clip, image };
+            if (image) {
+              cacheDogIdleArt(id, { image, clip }); // chat and profile reuse it instead of downloading again
+              return { id, manifest: current, clip, image };
+            }
           } catch { /* Retry with a fresh URL for this same dog. */ }
         }
         return null;
