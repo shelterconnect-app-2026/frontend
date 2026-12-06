@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -14,11 +15,13 @@ interface JoystickProps {
   onChange: (dx: number, dy: number) => void;
 }
 
-export function Joystick({ onChange }: JoystickProps) {
+// memo + useMemo: the game screen re-renders every frame, and rebuilding the gesture each
+// time re-sends its worklets to the UI runtime, which piled up until it ran out of memory (#18).
+export const Joystick = memo(function JoystickView({ onChange }: JoystickProps) {
   const offsetX = useSharedValue(0);
   const offsetY = useSharedValue(0);
 
-  const pan = Gesture.Pan()
+  const pan = useMemo(() => Gesture.Pan()
     .onChange(event => {
       const nextX = offsetX.value + event.changeX;
       const nextY = offsetY.value + event.changeY;
@@ -32,7 +35,7 @@ export function Joystick({ onChange }: JoystickProps) {
       offsetX.value = 0;
       offsetY.value = 0;
       runOnJS(onChange)(0, 0);
-    });
+    }), [onChange, offsetX, offsetY]);
 
   const knobStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: offsetX.value }, { translateY: offsetY.value }],
@@ -45,7 +48,7 @@ export function Joystick({ onChange }: JoystickProps) {
       </View>
     </GestureDetector>
   );
-}
+});
 
 const styles = StyleSheet.create({
   base: {
