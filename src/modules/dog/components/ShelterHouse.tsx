@@ -1,9 +1,10 @@
 import { StyleSheet, View } from 'react-native';
-import { Canvas, FilterMode, Image as SkiaImage, useImage } from '@shopify/react-native-skia';
+import { Canvas, FilterMode, Image as SkiaImage } from '@shopify/react-native-skia';
 import { SvgIcon } from '../../../shared/ui/SvgIcon';
 import { houseImages } from '../assets/images';
 import { svgAssets } from '../assets/svgAssets';
 import type { HouseKind } from '../shelterDisplay';
+import { useCachedImage } from '../../../shared/lib/useCachedImage';
 
 const WIDTH = 73;
 const HEIGHT = 87;
@@ -18,7 +19,7 @@ const VARIANTS: Record<HouseKind, { bg: string; inner: { x: number; top: number 
 };
 
 export function ShelterHouse({ kind, bg }: { kind: HouseKind; bg?: string }) {
-  const image = useImage(houseImages[kind]);
+  const image = useCachedImage(houseImages[kind]);
   const variant = VARIANTS[kind];
 
   // Outer clip box: inset [12.26% 8.9% 9.2% 8.9%]; the artwork sits inside it by `inner`.

@@ -76,6 +76,27 @@ describe('proximity warning contract', () => {
     const active = simulate(1600).dog;
     expect(simulate(50, active, fixture(), far).dog).toMatchObject({ state: 'IDLE', warning: null });
   });
+  test('leaving and coming back growls again even inside the cooldown', () => {
+    for (const leaveAt of [1600, 3800]) { // mid-warning, and after it finished
+      const left = simulate(50, simulate(leaveAt).dog, fixture(), far).dog;
+      expect(simulate(1600, left).seen.has('GROWL')).toBe(true);
+    }
+  });
+  test('a warning dog never wanders toward the player', () => {
+    const f = fixture();
+    f.settings.actions.WALK.weight = 100;
+    f.settings.actions.IDLE.weight = 0;
+    let dog = createDogAgent(100, 100);
+    const player = { x: 300, y: 300 };
+    let seed = 1;
+    const seeded = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    let closest = Infinity;
+    for (let t = 0; t < 60000; t += 50) {
+      dog = tickDog(dog, f.settings, 0.05, player, bounds, [], seeded, f.manifest, null, f.warning);
+      closest = Math.min(closest, Math.hypot(dog.x - player.x, dog.y - player.y));
+    }
+    expect(closest).toBeGreaterThanOrEqual(f.warning.triggerDistanceTiles * 24);
+  });
   test('skips missing bark art, and never substitutes friendly greeting for missing warning art', () => {
     const f = fixture();
     delete f.manifest.animations.WARNING_BARK;

@@ -256,7 +256,12 @@ function tickWarning(agent: DogAgent, cfg: PersonWarningInteraction | null, sett
     agent: { ...agent, warning: null, warningPendingMs: null, warningCooldownUntilMs: agent.clockMs + (cfg?.cooldownMs ?? 0) },
     desired: 'IDLE' as const,
   });
-  if (!cfg?.enabled || !inside || actions.length === 0) return active ? finish() : { agent, desired: null };
+  if (!cfg?.enabled || !inside || actions.length === 0) {
+    const out = active ? finish() : { agent, desired: null };
+    // The cooldown only stops repeat warnings while the player stays near: leaving resets it,
+    // so every re-entry growls again.
+    return cfg?.enabled && !inside ? { ...out, agent: { ...out.agent, warningCooldownUntilMs: 0 } } : out;
+  }
   if (!active && agent.clockMs < agent.warningCooldownUntilMs) return { agent, desired: null };
   // While waiting for the reaction delay, stand still and never start a friendly interaction.
   if (!agent.warning) {
@@ -565,7 +570,12 @@ export function tickDog(
       bounds,
       obstacles,
     });
-    next = { ...next, x: moved.x, y: moved.y };
+    // A warning dog never walks toward the player: a wandering step that closes in while
+    // within twice the trigger distance is dropped and the dog stops instead.
+    // ponytail: fixed 2× trigger keep-away zone, make it a server field if shelters need to tune it.
+    const closesIn = warning?.enabled && (next.state === 'WALK' || next.state === 'RUN') &&
+      distance(moved.x, moved.y, player.x, player.y) < Math.min(dist, warning.triggerDistanceTiles * TILE_SIZE_MAP_UNITS * 2);
+    next = closesIn ? enterState(next, 'IDLE', settings, manifest, bounds, rng) : { ...next, x: moved.x, y: moved.y };
   }
 
   return next;

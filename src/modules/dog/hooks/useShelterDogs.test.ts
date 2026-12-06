@@ -55,3 +55,17 @@ test('a failed collection leaves the prior cache intact for the next retry', asy
   await expect(load(signal())).rejects.toThrow('page failed');
   expect((await load(signal())).dogs).toBe(first.dogs);
 });
+
+test("behavior and art for a dog are requested together, not one after the other", async () => {
+  const load = createShelterDogLoader('s');
+  (fetchAllShelterDogs as jest.Mock).mockResolvedValue([dog('a')]);
+  let releaseBehavior!: () => void;
+  (fetchDogBehavior as jest.Mock).mockReturnValue(new Promise(resolve => {
+    releaseBehavior = () => resolve({ data: { basis: 'CONFIRMED', settings: {} } });
+  }));
+  const pending = load(signal());
+  await new Promise<void>(resolve => setImmediate(() => resolve()));
+  expect(fetchDogAssets).toHaveBeenCalledWith('a', expect.anything()); // started while behavior is still in flight
+  releaseBehavior();
+  expect((await pending).dogs[0].manifest).toMatchObject({ id: 'art-a' });
+});
