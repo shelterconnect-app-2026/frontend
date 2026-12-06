@@ -3,15 +3,15 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { Canvas, Image as SkiaImage, Skia, useImage } from '@shopify/react-native-skia';
+import { Canvas, Image as SkiaImage, useImage } from '@shopify/react-native-skia';
 import { ChevronLeft, Heart } from 'lucide-react-native';
 import { fonts } from '../../shared/lib/fonts';
 import { formatBirthDate } from './birthDate';
 import { RealDogSprite } from './console/RealDogSprite';
 import { useDogProfile } from './hooks/useDogProfile';
 import { useDogSaved } from './hooks/useDogSaved';
-import { fetchDogAssets, fetchDogPhotos } from './api/shelters';
-import { getDogPreviewArt } from './api/dogAssetPreviewCache';
+import { fetchDogPhotos } from './api/shelters';
+import { getDogPreviewArt, loadDogIdleArt } from './api/dogAssetPreviewCache';
 import { displayDogName, withKoreanConjunction } from './displayDogName';
 import { displayDogIntroduction } from './displayDogIntroduction';
 import type { GardenDogArt } from './garden/GardenScene';
@@ -50,11 +50,8 @@ export function ProfileScreen() {
     setDogArt(null);
     (async () => {
       try {
-        const { data: manifest } = await fetchDogAssets(params.dogId);
-        const clip = manifest.mapDirections?.DOWN?.IDLE ?? manifest.animations.IDLE;
-        if (!clip?.frames.length) return;
-        const image = Skia.Image.MakeImageFromEncoded(await Skia.Data.fromURI(clip.spritesheetUrl));
-        if (!cancelled && image) setDogArt({ image, clip });
+        const idle = await loadDogIdleArt(params.dogId);
+        if (!cancelled && idle) setDogArt(idle);
       } catch {
         // Leave an unavailable sprite empty rather than showing another dog's art.
       }
