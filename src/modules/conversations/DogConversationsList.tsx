@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { Canvas, useImage } from '@shopify/react-native-skia';
+import { Canvas } from '@shopify/react-native-skia';
 import { ChevronRight, MessageSquare } from 'lucide-react-native';
 // Same cross-module composition as the other tab screens: this screen stitches dog data,
 // the dot sprite and shared UI together.
@@ -20,6 +20,7 @@ import { SortButton } from '../../shared/ui/SortButton';
 import { FilterRow, SearchBox } from './ListControls';
 import { DOG_SORTS, sortDogConversations, type DogSort } from './listSort';
 import type { HomeTabScreenNavigationProp } from '../../app/navigation';
+import { useCachedImage } from '../../shared/lib/useCachedImage';
 
 const SCENES = [
   { scene: '#f0ebdd', ground: '#dfe7cf' },
@@ -135,7 +136,7 @@ export function DogConversationsList() {
 }
 
 function Portrait({ index, width, height, groundHeight }: { index: number; width: number; height: number; groundHeight: number }) {
-  const sheet = useImage(dogWalkAtlas);
+  const sheet = useCachedImage(dogWalkAtlas);
   const theme = SCENES[index % SCENES.length];
   const dogSize = Math.round(height * 0.75);
   return (
