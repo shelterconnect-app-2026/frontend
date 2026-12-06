@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { Canvas, useImage } from '@shopify/react-native-skia';
+import { Canvas } from '@shopify/react-native-skia';
 import { useSavedDogs } from '../../dog/hooks/useSavedDogs';
 import { fetchDog } from '../../dog/api/shelters';
 import { SpriteFrame } from '../../game/core/entities/SpriteFrame';
@@ -10,6 +10,7 @@ import { fonts } from '../../../shared/lib/fonts';
 import { HomeSvg } from './HomeSvg';
 import type { HomeTabScreenNavigationProp } from '../../../app/navigation';
 import type { SavedDog } from '../../dog/types';
+import { useCachedImage } from '../../../shared/lib/useCachedImage';
 
 const SCENE_COLORS = ['#f1eddd', '#e3ecdf'];
 
@@ -58,7 +59,7 @@ export function SavedFriendsSection() {
 // placeholder sprite (same one ChatScreen draws) — the Figma sample PNGs are
 // illustrations of two specific dogs, not this saved dog.
 function FriendCard({ dog, index }: { dog: SavedDog; index: number }) {
-  const dogSheet = useImage(dogWalkAtlas);
+  const dogSheet = useCachedImage(dogWalkAtlas);
   const [trait, setTrait] = useState<string | null>(null);
 
   useEffect(() => {

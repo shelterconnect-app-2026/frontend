@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { Canvas, useImage } from '@shopify/react-native-skia';
+import { Canvas } from '@shopify/react-native-skia';
 // Same cross-module reuse as ChatScreen/HomeScreen — the dot-sprite is this screen's UX too.
 import { SpriteFrame } from '../game/core/entities/SpriteFrame';
 import { DOG_FRAME_SIZE, dogIdleRow, dogWalkAtlas } from '../game/core/assets/dog/dogWalkAtlas';
@@ -19,6 +19,7 @@ import { useSavedDogsList } from './hooks/useSavedDogs';
 import { displayDogIntroduction } from './displayDogIntroduction';
 import type { HomeTabScreenNavigationProp } from '../../app/navigation';
 import type { SavedDog } from './types';
+import { useCachedImage } from '../../shared/lib/useCachedImage';
 
 const PORTRAIT_THEMES = [
   { scene: '#f0ebdd', ground: '#e0e8cb', chip: '#f0f1e3' },
@@ -69,7 +70,46 @@ export function SavedFriendsScreen() {
         <Rect width="100%" height="100%" fill="url(#bg)" />
       </Svg>
 
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}>
+      <FlatList
+        data={visible}
+        keyExtractor={dog => dog.dogId}
+        initialNumToRender={5}
+        windowSize={7}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
+        renderItem={({ item: dog }) => (
+          <FriendCard
+            dog={dog}
+            index={dogs.indexOf(dog)}
+            onUnsave={() => unsave(dog)}
+            onProfile={() =>
+              navigation.navigate('Profile', {
+                dogId: dog.dogId,
+                dogName: dog.dogName,
+                identityIndex: dogs.indexOf(dog) % 3,
+                shelterName: dog.shelterName,
+                knownFacts: [],
+                pendingQuestions: [],
+              })
+            }
+            onChat={() =>
+              navigation.navigate('Chat', {
+                dogId: dog.dogId,
+                dogName: dog.dogName,
+                identityIndex: dogs.indexOf(dog) % 3,
+                shelterName: dog.shelterName,
+                sessionId: dog.sessionId ?? undefined,
+              })
+            }
+          />
+        )}
+        ListFooterComponent={
+          <View style={styles.footer}>
+            <SvgIcon xml={svgAssets.savedHeart10} width={10} height={10} />
+            <Text style={styles.footerText}>보호소가 달라도, 저장한 친구는 여기서 만나요.</Text>
+          </View>
+        }
+        ListHeaderComponent={<>
         <View style={styles.titleRow}>
           <Text style={styles.title}>저장한 친구</Text>
           <View style={styles.titleCount}>
@@ -136,39 +176,8 @@ export function SavedFriendsScreen() {
           <Text style={[styles.hintText, styles.gap]}>조건에 맞는 친구가 없어요</Text>
         )}
 
-        {visible.map(dog => (
-          <FriendCard
-            key={dog.dogId}
-            dog={dog}
-            index={dogs.indexOf(dog)}
-            onUnsave={() => unsave(dog)}
-            onProfile={() =>
-              navigation.navigate('Profile', {
-                dogId: dog.dogId,
-                dogName: dog.dogName,
-                identityIndex: dogs.indexOf(dog) % 3,
-                shelterName: dog.shelterName,
-                knownFacts: [],
-                pendingQuestions: [],
-              })
-            }
-            onChat={() =>
-              navigation.navigate('Chat', {
-                dogId: dog.dogId,
-                dogName: dog.dogName,
-                identityIndex: dogs.indexOf(dog) % 3,
-                shelterName: dog.shelterName,
-                sessionId: dog.sessionId ?? undefined,
-              })
-            }
-          />
-        ))}
-
-        <View style={styles.footer}>
-          <SvgIcon xml={svgAssets.savedHeart10} width={10} height={10} />
-          <Text style={styles.footerText}>보호소가 달라도, 저장한 친구는 여기서 만나요.</Text>
-        </View>
-      </ScrollView>
+        </>}
+      />
     </View>
   );
 }
@@ -202,19 +211,26 @@ interface FriendCardProps {
 
 // Figma "Card / Saved friend" (22:10187). 이름·보호소는 저장 목록에서, 성향·소개는 강아지
 // 프로필 조회(`/v1/dogs/{id}`)에서 — 목록 응답에는 없다. 그림은 앱 도트 placeholder.
+// Cards mount and unmount as the list scrolls; keep each dog's details so it is fetched once.
+const friendDetails = new Map<string, { trait: string | null; intro: string }>();
+
 function FriendCard({ dog, index, onUnsave, onProfile, onChat }: FriendCardProps) {
-  const dogSheet = useImage(dogWalkAtlas);
+  const dogSheet = useCachedImage(dogWalkAtlas);
   const theme = PORTRAIT_THEMES[index % PORTRAIT_THEMES.length];
-  const [trait, setTrait] = useState<string | null>(null);
-  const [intro, setIntro] = useState<string | null>(null);
+  const known = friendDetails.get(dog.dogId);
+  const [trait, setTrait] = useState<string | null>(known?.trait ?? null);
+  const [intro, setIntro] = useState<string | null>(known?.intro ?? null);
 
   useEffect(() => {
     let cancelled = false;
+    if (friendDetails.has(dog.dogId)) return;
     fetchDog(dog.dogId).then(
       ({ data }) => {
+        const details = { trait: data.traitLabels[0] ?? null, intro: displayDogIntroduction(data.introduction, data.name) };
+        friendDetails.set(dog.dogId, details);
         if (!cancelled) {
-          setTrait(data.traitLabels[0] ?? null);
-          setIntro(displayDogIntroduction(data.introduction, data.name));
+          setTrait(details.trait);
+          setIntro(details.intro);
         }
       },
       () => undefined,
