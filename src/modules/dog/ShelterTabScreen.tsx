@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, Modal, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -14,6 +14,7 @@ import { svgAssets } from './assets/svgAssets';
 import { ShelterHouse } from './components/ShelterHouse';
 import { useCurrentShelter } from './hooks/useCurrentShelter';
 import { useShelterDiscovery } from './hooks/useShelterDiscovery';
+import { fetchAllShelterDiscovery } from './api/discovery';
 import { SortButton } from '../../shared/ui/SortButton';
 import { formatDistanceKm, houseKindFor, SHELTER_SORTS, sortSheltersByName, withRoParticle, type ShelterSort } from './shelterDisplay';
 import type { HomeTabScreenNavigationProp } from '../../app/navigation';
@@ -38,14 +39,35 @@ export function ShelterTabScreen() {
   const [locationDenied, setLocationDenied] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [allRegions, setAllRegions] = useState<string[]>([]);
+  const [changing, setChanging] = useState(false);
+  const regionsRequested = useRef(false);
 
-  const { state, reload } = useShelterDiscovery({ q: search, region, coords });
+  const { state, reload, loadMore } = useShelterDiscovery({ q: search, region, coords, all: nameSort && !coords });
 
-  useEffect(() => {
-    if (state.status === 'ready' && !search && !region) {
-      setAllRegions([...new Set(state.shelters.map(s => s.region))].sort());
+  // The list is paged now, so the region picker can't derive regions from it. Fetch the whole
+  // catalog once, only when the picker opens.
+  // ponytail: whole-catalog fetch for region names; ask the backend for a regions endpoint if it grows.
+  const openRegionSheet = () => {
+    setRegionSheetOpen(true);
+    if (regionsRequested.current) return;
+    regionsRequested.current = true;
+    fetchAllShelterDiscovery({}, new AbortController().signal).then(
+      all => setAllRegions([...new Set(all.map(s => s.region))].sort()),
+      () => { regionsRequested.current = false; },
+    );
+  };
+
+  const changeShelter = async (shelterId: string) => {
+    setChanging(true);
+    try {
+      await setCurrentShelter(shelterId);
+    } catch (failure) {
+      Alert.alert('보호소를 바꾸지 못했어요', failure instanceof Error ? failure.message : '잠시 후 다시 시도해 주세요.');
+    } finally {
+      setChanging(false);
     }
-  }, [state, search, region]);
+  };
+  const toggleSelected = useCallback((id: string) => setSelectedId(prev => (prev === id ? null : id)), []);
 
   const shelters = useMemo(() => {
     if (state.status !== 'ready') return [];
@@ -95,11 +117,33 @@ export function ShelterTabScreen() {
         <Rect width="100%" height="100%" fill="url(#bg)" />
       </Svg>
 
-      <ScrollView
+      <FlatList
+        data={shelters}
+        keyExtractor={shelter => shelter.id}
+        renderItem={({ item }) => (
+          <ShelterCard
+            shelter={item}
+            isCurrent={item.id === currentShelterId}
+            isSelected={item.id === selectedId}
+            isNearest={item.id === nearestId}
+            onSelect={toggleSelected}
+          />
+        )}
+        extraData={`${currentShelterId}|${selectedId}|${nearestId}`}
+        onEndReached={loadMore}
+        onEndReachedThreshold={0.5}
+        initialNumToRender={8}
+        windowSize={7}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={state.status === 'ready' && state.refreshing} onRefresh={reload} tintColor="#746086" />}
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 12, paddingBottom: selected ? 96 : 40 }]}
-      >
+        ListFooterComponent={
+          <>
+            {state.status === 'ready' && state.loadingMore && <ActivityIndicator style={styles.statusGap} />}
+            {shelters.length > 0 && <Text style={styles.footnote}>표시된 거리는 기준 위치로부터의 직선거리예요.</Text>}
+          </>
+        }
+        ListHeaderComponent={<>
         <View style={styles.titleRow}>
           <Text style={styles.title}>보호소</Text>
           <SvgIcon xml={svgAssets.pawTitle} width={22} height={22} />
@@ -114,7 +158,7 @@ export function ShelterTabScreen() {
           <Text style={styles.locationValue} numberOfLines={1}>
             {referenceLabel}
           </Text>
-          <Pressable style={styles.regionButton} onPress={() => setRegionSheetOpen(true)}>
+          <Pressable style={styles.regionButton} onPress={openRegionSheet}>
             <Text style={styles.regionButtonText}>지역 변경</Text>
             <SvgIcon xml={svgAssets.chevron11} width={11} height={11} />
           </Pressable>
@@ -140,7 +184,7 @@ export function ShelterTabScreen() {
         <View style={styles.listHeader}>
           <Text style={styles.listTitle}>내 주변 보호소</Text>
           <View style={styles.countBadge}>
-            <Text style={styles.countBadgeText}>{shelters.length}</Text>
+            <Text style={styles.countBadgeText}>{shelters.length}{state.status === 'ready' && state.hasMore ? '+' : ''}</Text>
           </View>
           <View style={styles.sortLabel}>
             <SortButton options={SHELTER_SORTS} value={sort} onChange={changeSort} size={10} leading={<SvgIcon xml={svgAssets.target11} width={11} height={11} />} />
@@ -157,20 +201,8 @@ export function ShelterTabScreen() {
           <Text style={[styles.hintText, styles.statusGap]}>조건에 맞는 보호소가 없어요</Text>
         )}
         {state.status === 'ready' && state.refreshError && <RefreshNotice onRetry={reload} />}
-
-        {shelters.map(shelter => (
-          <ShelterCard
-            key={shelter.id}
-            shelter={shelter}
-            isCurrent={shelter.id === currentShelterId}
-            isSelected={shelter.id === selectedId}
-            isNearest={shelter.id === nearestId}
-            onPress={() => setSelectedId(prev => (prev === shelter.id ? null : shelter.id))}
-          />
-        ))}
-
-        {shelters.length > 0 && <Text style={styles.footnote}>표시된 거리는 기준 위치로부터의 직선거리예요.</Text>}
-      </ScrollView>
+        </>}
+      />
 
       {selected && selected.id === currentShelterId && (
         <Pressable
@@ -183,9 +215,9 @@ export function ShelterTabScreen() {
         </Pressable>
       )}
       {selected && selected.id !== currentShelterId && (
-        <Pressable style={[styles.actionButton, styles.changeButton]} onPress={() => setCurrentShelter(selected.id)}>
-          <SvgIcon xml={svgAssets.pawConfirm} width={16} height={16} />
-          <Text style={[styles.actionText, styles.changeText]}>{withRoParticle(selected.name)} 변경</Text>
+        <Pressable style={[styles.actionButton, styles.changeButton]} onPress={() => changeShelter(selected.id)} disabled={changing}>
+          {changing ? <ActivityIndicator color="#fff" /> : <SvgIcon xml={svgAssets.pawConfirm} width={16} height={16} />}
+          <Text style={[styles.actionText, styles.changeText]}>{changing ? '바꾸는 중…' : `${withRoParticle(selected.name)} 변경`}</Text>
           <SvgIcon xml={svgAssets.chevronConfirm} width={16} height={16} />
         </Pressable>
       )}
@@ -208,6 +240,7 @@ export function ShelterTabScreen() {
         <Pressable style={styles.sheetBackdrop} onPress={() => setRegionSheetOpen(false)}>
           <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
             <Text style={styles.sheetTitle}>지역 선택</Text>
+            {allRegions.length === 0 && <ActivityIndicator style={styles.statusGap} />}
             {[null, ...allRegions].map(option => (
               <Pressable
                 key={option ?? 'all'}
@@ -235,11 +268,11 @@ interface ShelterCardProps {
   isCurrent: boolean;
   isSelected: boolean;
   isNearest: boolean;
-  onPress: () => void;
+  onSelect: (id: string) => void;
 }
 
 // Figma card variants: Default / Current (이용 중 badge) / Selected (purple) / Current selected (green).
-function ShelterCard({ shelter, isCurrent, isSelected, isNearest, onPress }: ShelterCardProps) {
+const ShelterCard = memo(function ShelterCard({ shelter, isCurrent, isSelected, isNearest, onSelect }: ShelterCardProps) {
   const palette = isSelected ? (isCurrent ? CARD_CURRENT_SELECTED : CARD_SELECTED) : CARD_DEFAULT;
   const distance = formatDistanceKm(shelter.distanceMeters);
 
@@ -250,7 +283,7 @@ function ShelterCard({ shelter, isCurrent, isSelected, isNearest, onPress }: She
         { backgroundColor: palette.bg, borderColor: palette.border, borderWidth: isSelected ? 1.6 : 1 },
         isSelected && styles.cardSelectedShadow,
       ]}
-      onPress={onPress}
+      onPress={() => onSelect(shelter.id)}
     >
       <View style={styles.cardHouse}>
         <ShelterHouse kind={houseKindFor(shelter.mapKey, shelter.name)} />
@@ -289,7 +322,7 @@ function ShelterCard({ shelter, isCurrent, isSelected, isNearest, onPress }: She
       </View>
     </Pressable>
   );
-}
+});
 
 const CARD_DEFAULT = { bg: '#fffef9', border: '#e5ddd4', name: '#6b707b', distance: '#869a9a', dogs: '#9a9d91', check: '' };
 const CARD_SELECTED = { bg: '#f7f1fb', border: '#b19ac7', name: '#776485', distance: '#8c72a5', dogs: '#a094a7', check: '#a68abf' };

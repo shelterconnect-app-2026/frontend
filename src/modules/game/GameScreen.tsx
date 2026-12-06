@@ -191,6 +191,7 @@ export function GameScreen() {
   const isMoving = useRef(false);
   const facingLeft = useRef(false);
   const direction = useRef({ dx: 0, dy: 0 });
+  const onJoystick = useCallback((dx: number, dy: number) => { direction.current = { dx, dy }; }, []);
   const playerPosRef = useRef(mapLayout.spawn);
   const dogFacingRef = useRef<DogSpriteDirection[]>([]);
   const ballStatesRef = useRef<BallPlayState[]>([]);
@@ -408,8 +409,51 @@ export function GameScreen() {
     0,
     mapLayout.height - visibleMapUnitsY,
   );
-  const toScreenX = (mapX: number) => (mapX - cameraLeft) * scale;
-  const toScreenY = (mapY: number) => (mapY - cameraTop) * scale;
+  // Everything is drawn in map space (scaled) inside one camera Group, so only that Group's
+  // transform changes as the player walks. The static layers below keep the same elements
+  // between frames and React skips them instead of re-sending the whole map every frame (#19).
+  const toScreenX = (mapX: number) => mapX * scale;
+  const toScreenY = (mapY: number) => mapY * scale;
+  const cameraTransform = [{ translateX: -cameraLeft * scale }, { translateY: -cameraTop * scale }];
+
+  const groundLayer = useMemo(() => ground && (
+    <SkiaImage image={ground} x={0} y={0} width={mapLayout.width * scale} height={mapLayout.height * scale}
+      fit="fill" sampling={NEAREST_SAMPLING} />
+  ), [ground, scale]);
+  const waterFrame = waterFrames[animFrame];
+  const waterLayer = useMemo(() => waterFrame && (
+    <SkiaImage image={waterFrame} x={0} y={0} width={mapLayout.width * scale} height={mapLayout.height * scale}
+      fit="fill" sampling={NEAREST_SAMPLING} />
+  ), [waterFrame, scale]);
+  const plantLayer = useMemo(() => mapLayout.environment.plants.map((plant, index) => {
+    const sheet = plant.clip === 'reeds' ? reeds : grass;
+    const clipInfo = plant.clip === 'reeds' ? mapLayout.environment.clips.reeds : mapLayout.environment.clips.grass;
+    if (!sheet || !clipInfo) {
+      return null;
+    }
+    return (
+      <SpriteFrame
+        key={index}
+        sheet={sheet}
+        frameSize={clipInfo.frameWidth}
+        col={(animFrame + plant.phase) % ANIM_FRAME_COUNT}
+        row={0}
+        x={(plant.x - clipInfo.anchorX) * scale}
+        y={(plant.y - clipInfo.anchorY) * scale}
+        size={PLANT_DISPLAY_SIZE * scale}
+      />
+    );
+  }), [reeds, grass, animFrame, scale]);
+  const propEntities = useMemo(() => mapLayout.objects.flatMap(object => {
+    const image = props[object.asset];
+    return image ? [{
+      depth: object.depth,
+      node: (
+        <SkiaImage key={object.id} image={image} x={object.x * scale} y={object.y * scale}
+          width={object.w * scale} height={object.h * scale} fit="fill" sampling={NEAREST_SAMPLING} />
+      ),
+    }] : [];
+  }), [props, scale]);
 
   const playerFrame = isMoving.current ? PLAYER_WALK_SEQUENCE[playerAnimStep] : 0;
 
@@ -418,29 +462,7 @@ export function GameScreen() {
   // precomputed `depth` is each prop's ground-contact point, comparable to the
   // player/dogs' own y) rather than drawn in separate fixed-order blocks — otherwise
   // an entity above a tall prop still paints on top of it.
-  const sceneEntities: { depth: number; node: ReactElement }[] = [];
-
-  for (const object of mapLayout.objects) {
-    const image = props[object.asset];
-    if (!image) {
-      continue;
-    }
-    sceneEntities.push({
-      depth: object.depth,
-      node: (
-        <SkiaImage
-          key={object.id}
-          image={image}
-          x={toScreenX(object.x)}
-          y={toScreenY(object.y)}
-          width={object.w * scale}
-          height={object.h * scale}
-          fit="fill"
-          sampling={NEAREST_SAMPLING}
-        />
-      ),
-    });
-  }
+  const sceneEntities: { depth: number; node: ReactElement }[] = [...propEntities];
 
   // Talk target: the nearest dog within range.
   let talkTargetIndex: number | null = null;
@@ -623,54 +645,15 @@ export function GameScreen() {
         accessibilityElementsHidden={entry.visible}
         importantForAccessibility={entry.visible ? 'no-hide-descendants' : 'auto'}>
         <Canvas style={{ width: viewportWidth, height: viewportHeight }}>
-          {ground && (
-            <SkiaImage
-              image={ground}
-              x={toScreenX(0)}
-              y={toScreenY(0)}
-              width={mapLayout.width * scale}
-              height={mapLayout.height * scale}
-              fit="fill"
-              sampling={NEAREST_SAMPLING}
-            />
-          )}
-          {waterFrames[animFrame] && (
-            <SkiaImage
-              image={waterFrames[animFrame]!}
-              x={toScreenX(0)}
-              y={toScreenY(0)}
-              width={mapLayout.width * scale}
-              height={mapLayout.height * scale}
-              fit="fill"
-              sampling={NEAREST_SAMPLING}
-            />
-          )}
-          {mapLayout.environment.plants.map((plant, index) => {
-            const sheet = plant.clip === 'reeds' ? reeds : grass;
-            const clipInfo = plant.clip === 'reeds'
-              ? mapLayout.environment.clips.reeds
-              : mapLayout.environment.clips.grass;
-            if (!sheet || !clipInfo) {
-              return null;
-            }
-            const frame = (animFrame + plant.phase) % ANIM_FRAME_COUNT;
-            return (
-              <SpriteFrame
-                key={index}
-                sheet={sheet}
-                frameSize={clipInfo.frameWidth}
-                col={frame}
-                row={0}
-                x={toScreenX(plant.x - clipInfo.anchorX)}
-                y={toScreenY(plant.y - clipInfo.anchorY)}
-                size={PLANT_DISPLAY_SIZE * scale}
-              />
-            );
-          })}
-          {sceneEntities.map(entity => entity.node)}
+          <Group transform={cameraTransform}>
+            {groundLayer}
+            {waterLayer}
+            {plantLayer}
+            {sceneEntities.map(entity => entity.node)}
+          </Group>
         </Canvas>
         <View style={styles.joystick}>
-          <Joystick onChange={(dx, dy) => { direction.current = { dx, dy }; }} />
+          <Joystick onChange={onJoystick} />
         </View>
         <Pressable
           style={[styles.backButton, { top: insets.top + 8 }]}

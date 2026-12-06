@@ -1,27 +1,51 @@
-import { useEffect, useState } from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import { useShelterDiscovery } from './useShelterDiscovery';
+import { useShelterDiscovery, type DiscoveryQuery } from './useShelterDiscovery';
+import { fetchShelterDiscovery } from '../api/discovery';
 
-const mockShelters = [{ id: 's', region: '강원' }];
-jest.mock('../../../shared/lib/useForegroundResource', () => ({
-  useForegroundResource: () => ({ data: mockShelters, refreshing: false, error: null, refresh: jest.fn() }),
-}));
-jest.mock('../api/discovery', () => ({ fetchAllShelterDiscovery: jest.fn() }));
+jest.mock('../api/discovery', () => ({ fetchShelterDiscovery: jest.fn() }));
 
-test('region derivation does not loop when the parent updates state after a ready result', async () => {
-  let renders = 0;
+const shelter = (id: string) => ({ id, name: id, region: '강원' });
+const pages: Record<string, { data: ReturnType<typeof shelter>[]; nextCursor: string | null }> = {
+  first: { data: [shelter('a'), shelter('b')], nextCursor: 'c2' },
+  c2: { data: [shelter('b'), shelter('c')], nextCursor: null },
+};
+
+beforeEach(() => {
+  (fetchShelterDiscovery as jest.Mock).mockReset().mockImplementation(async (params: { cursor?: string }) => pages[params.cursor ?? 'first']);
+});
+
+async function render(query: DiscoveryQuery) {
+  let result!: ReturnType<typeof useShelterDiscovery>;
   function Probe() {
-    const { state } = useShelterDiscovery({ q: '', region: null, coords: null });
-    const [_regions, setRegions] = useState<string[]>([]);
-    renders++;
-    if (renders > 10) throw new Error('unstable catalog state caused a render loop');
-    useEffect(() => {
-      if (state.status === 'ready') setRegions(state.shelters.map(shelter => shelter.region));
-    }, [state]);
+    result = useShelterDiscovery(query);
     return null;
   }
   let tree!: ReturnType<typeof ReactTestRenderer.create>;
   await ReactTestRenderer.act(async () => { tree = ReactTestRenderer.create(<Probe />); });
-  expect(renders).toBe(2);
-  await ReactTestRenderer.act(async () => { tree.unmount(); });
+  return { get: () => result, tree };
+}
+
+test('loads only the first page, then appends the next page on demand without duplicates', async () => {
+  const view = await render({ q: '', region: null, coords: null });
+  const first = view.get().state;
+  expect(first.status === 'ready' && first.shelters.map(s => s.id)).toEqual(['a', 'b']);
+  expect(first.status === 'ready' && first.hasMore).toBe(true);
+  expect(fetchShelterDiscovery).toHaveBeenCalledTimes(1);
+
+  await ReactTestRenderer.act(async () => { view.get().loadMore(); });
+  const next = view.get().state;
+  expect(next.status === 'ready' && next.shelters.map(s => s.id)).toEqual(['a', 'b', 'c']);
+  expect(next.status === 'ready' && next.hasMore).toBe(false);
+
+  await ReactTestRenderer.act(async () => { view.get().loadMore(); });
+  expect(fetchShelterDiscovery).toHaveBeenCalledTimes(2); // no more pages to ask for
+  await ReactTestRenderer.act(async () => { view.tree.unmount(); });
+});
+
+test('name order fetches the whole catalog because the server cannot sort by name', async () => {
+  const view = await render({ q: '', region: null, coords: null, all: true });
+  const state = view.get().state;
+  expect(state.status === 'ready' && state.shelters.map(s => s.id)).toEqual(['a', 'b', 'c']);
+  expect(state.status === 'ready' && state.hasMore).toBe(false);
+  await ReactTestRenderer.act(async () => { view.tree.unmount(); });
 });

@@ -175,10 +175,7 @@ export function CommunityComposeScreen() {
     setUploading(true);
     setError(null);
     try {
-      const added = [];
-      for (const photo of picked.photos) {
-        added.push({ mediaId: await uploadCommunityPhoto(photo), uri: photo.uri });
-      }
+      const added = await Promise.all(picked.photos.map(async photo => ({ mediaId: await uploadCommunityPhoto(photo), uri: photo.uri })));
       update({ photos: [...form.photos, ...added].slice(0, PHOTOS_MAX) });
     } catch (err) {
       setError(writeErrorMessage(err));

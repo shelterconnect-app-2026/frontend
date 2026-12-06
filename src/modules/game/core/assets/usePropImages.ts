@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useImage } from '@shopify/react-native-skia';
 import type { SkImage } from '@shopify/react-native-skia';
 
@@ -9,10 +10,9 @@ import type { SkImage } from '@shopify/react-native-skia';
  */
 export function usePropImages(propImages: Record<string, number>, onError?: (error: Error) => void): Record<string, SkImage | null> {
   const ids = Object.keys(propImages);
-  const result: Record<string, SkImage | null> = {};
-  for (const id of ids) {
-    // eslint-disable-next-line react-hooks/rules-of-hooks -- see doc comment above
-    result[id] = useImage(propImages[id], onError);
-  }
-  return result;
+  // eslint-disable-next-line react-hooks/rules-of-hooks -- see doc comment above
+  const images = ids.map(id => useImage(propImages[id], onError));
+  // Same object until an image actually changes, so the game can keep its prop layer memoized.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- fixed-length list, see above
+  return useMemo(() => Object.fromEntries(ids.map((id, i) => [id, images[i]])), images);
 }
