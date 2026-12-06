@@ -51,6 +51,7 @@
 | F-41 | 둘만의 정원 입장 애니메이션의 네이티브 Reanimated 경고 수정 — `useDerivedValue` 두 곳의 웹 전용 의존성 배열 제거, Babel worklet의 자동 의존성 추적 유지 | [#10](https://github.com/shelterconnect-app-2026/frontend/pull/10) | ✅ 병합 완료 |
 | F-42 | 정원 이동 로딩 연출을 보호소 둘러보기 진입으로 이동 — 전체 운동장 이미지 준비 후 표시, 실패·지연 시 재시도, 정원은 바로 진입 | [#11](https://github.com/shelterconnect-app-2026/frontend/pull/11) | ✅ 병합 완료 |
 | F-43 | 경고 행동·접근 반응 연결, 전체 행동 프레임 시간·앉기/눕기 역재생·후퇴·공놀이 충돌과 복구·화면 비활성 시 재생 점검 및 수정 | [#12](https://github.com/shelterconnect-app-2026/frontend/pull/12) | ✅ 통합 검증 완료 |
+| F-50 | 작은 최적화 (#23) — `useCurrentShelter`를 화면끼리 공유하는 상태로 바꿔 홈·보호소 탭이 각자 조회하던 것을 한 번으로(변경도 모든 화면에 즉시 반영), `SvgIcon`은 같은 SVG를 한 번만 파싱해 공유하고 memo | - | 🔎 리뷰 대기 |
 
 > ⚠️ 이 표의 `F-XX`는 이 레포(프론트) 안에서만 순서대로 매긴 번호다. 노션의 작업 보드가 별도로 쓰는
 > `F-XX` 번호(예: 노션 F-06 = 사진/프로필, F-07 = 로그인)와 **우연히 겹치지만 다른 체계**다 — 팀 리뷰
