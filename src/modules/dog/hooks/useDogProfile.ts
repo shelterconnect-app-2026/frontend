@@ -27,6 +27,10 @@ export function useDogProfile(dogId: string) {
     let cancelled = false;
     setState({ status: 'loading' });
 
+    // Start the photos request alongside the profile instead of after it.
+    const photosRequest = fetchDogPhotos(dogId);
+    photosRequest.catch(() => {}); // handled below; avoids an unhandled rejection if the profile fails first
+
     (async () => {
       let profile: DogProfile;
       try {
@@ -43,7 +47,7 @@ export function useDogProfile(dogId: string) {
       setState({ status: 'ready', profile, photos: { status: 'loading' } });
 
       try {
-        const { data: photos } = await fetchDogPhotos(dogId);
+        const { data: photos } = await photosRequest;
         if (!cancelled) {
           setState(prev => (prev.status === 'ready' ? { ...prev, photos: { status: 'ready', photos } } : prev));
         }

@@ -3,10 +3,8 @@ import { AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleS
 import { useIsFocused, useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, BookOpen, ChevronDown, Heart, MoreHorizontal, Send, X } from 'lucide-react-native';
-import { Skia } from '@shopify/react-native-skia';
 import { Easing, runOnJS, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
-import { getDogPreviewArt } from './api/dogAssetPreviewCache';
-import { fetchDogAssets } from './api/shelters';
+import { getDogPreviewArt, loadDogIdleArt } from './api/dogAssetPreviewCache';
 import { GardenScene, type GardenDogArt } from './garden/GardenScene';
 import { fonts } from '../../shared/lib/fonts';
 import { animationFrameIndex } from '../../shared/lib/animationFrame';
@@ -62,12 +60,9 @@ export function ChatScreen() {
     setDogArt(null);
     (async () => {
       try {
-        const { data: manifest } = await fetchDogAssets(params.dogId);
-        const clip = manifest.mapDirections?.DOWN?.IDLE ?? manifest.animations.IDLE;
-        if (!clip?.frames.length) return;
-        const idleImage = Skia.Image.MakeImageFromEncoded(await Skia.Data.fromURI(clip.spritesheetUrl));
+        const idle = await loadDogIdleArt(params.dogId);
         if (cancelled) return;
-        if (idleImage) setDogArt({ image: idleImage, clip });
+        if (idle) setDogArt(idle);
       } catch {
         // An unavailable sprite should never be replaced with a different dog's art.
       } finally {
