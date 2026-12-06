@@ -29,11 +29,14 @@ export function createShelterDogLoader(shelterId: string) {
       const existing = cached.get(dog.id);
       try {
         // Keep decoded approved art; recheck missing art so a newly approved sprite can appear.
-        const behavior = existing?.behavior ?? normalizeBehavior((await fetchDogBehavior(dog.id, signal)).data, { demoBallPlay: DEMO_BALL_PLAY });
-        const manifest = existing?.manifest ?? await fetchDogAssets(dog.id, signal).then(
-          res => res.data,
-          error => { if (error instanceof ApiError && error.status === 404) return null; throw error; },
-        );
+        // Behavior and art are independent, so fetch them together.
+        const [behavior, manifest] = await Promise.all([
+          existing?.behavior ?? fetchDogBehavior(dog.id, signal).then(res => normalizeBehavior(res.data, { demoBallPlay: DEMO_BALL_PLAY })),
+          existing?.manifest ?? fetchDogAssets(dog.id, signal).then(
+            res => res.data,
+            error => { if (error instanceof ApiError && error.status === 404) return null; throw error; },
+          ),
+        ]);
         if (existing && existing.manifest === manifest && existing.name === dog.name
           && existing.adoptionStatus === dog.adoptionStatus && existing.avatarKey === dog.avatarKey
           && JSON.stringify(existing.traitLabels) === JSON.stringify(dog.traitLabels)) return existing;
