@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { ReactElement, ReactNode } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, type RefreshControlProps, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -7,7 +7,19 @@ import { ChevronLeft } from 'lucide-react-native';
 import { fonts } from '../../../shared/lib/fonts';
 
 // Header (round back + title) + gradient + scrolling body shared by the community detail screens.
-export function ScreenFrame({ title, children, right, footer }: { title: string; children: ReactNode; right?: ReactNode; footer?: ReactNode }) {
+export function ScreenFrame({
+  title,
+  children,
+  right,
+  footer,
+  refreshControl,
+}: {
+  title: string;
+  children: ReactNode;
+  right?: ReactNode;
+  footer?: ReactNode;
+  refreshControl?: ReactElement<RefreshControlProps>;
+}) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   return (
@@ -29,7 +41,7 @@ export function ScreenFrame({ title, children, right, footer }: { title: string;
         <Text style={styles.title}>{title}</Text>
         {right}
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { paddingBottom: footer ? 20 : insets.bottom + 28 }]}>{children}</ScrollView>
+      <ScrollView keyboardShouldPersistTaps="handled" refreshControl={refreshControl} contentContainerStyle={[styles.content, { paddingBottom: footer ? 20 : insets.bottom + 28 }]}>{children}</ScrollView>
       {footer}
     </KeyboardAvoidingView>
   );

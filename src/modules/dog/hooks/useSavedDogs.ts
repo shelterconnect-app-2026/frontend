@@ -16,12 +16,15 @@ export function useSavedDogsList(limit: number) {
   const session = useAuthSession();
   const [state, setState] = useState<SavedDogsState>({ status: 'loading' });
   const [version, setVersion] = useState(0);
+  // Pull-to-refresh: refetch like a focus refetch (list stays on screen) and show the spinner until it lands.
+  const [refreshing, setRefreshing] = useState(false);
 
   useFocusEffect(useCallback(() => setVersion(v => v + 1), []));
 
   useEffect(() => {
     if (session.status !== 'signedIn') {
       setState(session.status === 'anon' ? { status: 'anon' } : { status: 'loading' });
+      setRefreshing(false);
       return;
     }
     let cancelled = false;
@@ -31,10 +34,12 @@ export function useSavedDogsList(limit: number) {
         const { data } = await fetchSavedDogs({ limit });
         if (!cancelled) {
           setState({ status: 'ready', dogs: data });
+          setRefreshing(false);
         }
       } catch (err) {
         if (!cancelled) {
           setState({ status: 'error', message: err instanceof Error ? err.message : String(err) });
+          setRefreshing(false);
         }
       }
     })();
@@ -48,7 +53,10 @@ export function useSavedDogsList(limit: number) {
     setState(prev => (prev.status === 'ready' ? { status: 'ready', dogs: prev.dogs.filter(d => d.dogId !== dogId) } : prev));
   }, []);
 
-  return { state, removeLocally, reload: () => setVersion(v => v + 1) };
+  return { state, removeLocally, reload: () => setVersion(v => v + 1), refresh: () => {
+    setRefreshing(true);
+    setVersion(v => v + 1);
+  }, refreshing };
 }
 
 export function useSavedDogs(limit: number): SavedDogsState {

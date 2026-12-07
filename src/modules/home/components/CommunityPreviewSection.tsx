@@ -17,9 +17,9 @@ const CATEGORY_LABEL: Record<CommunityCategory, string> = {
 // Figma "Community / home preview" (node 22:15867) — a single newest post, photo via
 // a signed /community/media URL (community-api.md: signed URLs expire in 60s, so this
 // is fetched fresh each mount rather than cached).
-export function CommunityPreviewSection() {
+export function CommunityPreviewSection({ refreshKey }: { refreshKey: number }) {
   const navigation = useNavigation<HomeTabScreenNavigationProp>();
-  const state = useCommunityPreview();
+  const state = useCommunityPreview(refreshKey);
   const goToCommunityTab = () => navigation.navigate('커뮤니티');
 
   if (state.status === 'loading') {

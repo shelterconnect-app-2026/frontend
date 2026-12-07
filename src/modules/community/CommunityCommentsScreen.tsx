@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { MapPin, Send, X } from 'lucide-react-native';
@@ -25,9 +25,9 @@ import type { RootStackParamList } from '../../app/navigation';
 export function CommunityCommentsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { params } = useRoute<RouteProp<RootStackParamList, 'CommunityComments'>>();
-  const { state: postState, reload: reloadPost } = useCommunityPost(params.postId);
+  const { state: postState, reload: reloadPost, refresh: refreshPost } = useCommunityPost(params.postId);
   const [kind, setKind] = useState<CommentKind | null>(null);
-  const { state, reload, loadMore } = useCommunityComments(params.postId, kind);
+  const { state, reload, loadMore, refresh, refreshing } = useCommunityComments(params.postId, kind);
 
   const insets = useSafeAreaInsets();
   const [text, setText] = useState('');
@@ -73,6 +73,10 @@ export function CommunityCommentsScreen() {
   return (
     <ScreenFrame
       title="댓글·제보"
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => {
+        refresh();
+        refreshPost();
+      }} tintColor="#746086" />}
       footer={
         <View style={[styles.composer, { paddingBottom: insets.bottom + 10 }]}>
           {replyTo && (

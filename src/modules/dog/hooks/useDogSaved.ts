@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { useAuthSession } from '../../../shared/lib/useAuthSession';
 import { fetchDogSaved, saveDog, unsaveDog } from '../api/savedDogs';
 
@@ -11,6 +12,19 @@ export function useDogSaved(dogId: string) {
   // The initial lookup failed, so `saved` is unknown; toggling retries the lookup instead of guessing.
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  // The other screen (chat ↔ profile) may have toggled it — re-read on return, unless a toggle is in flight.
+  const busyRef = useRef(false);
+  busyRef.current = busy;
+  const firstFocus = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      if (firstFocus.current) {
+        firstFocus.current = false;
+      } else if (!busyRef.current) {
+        setReloadKey(key => key + 1);
+      }
+    }, []),
+  );
 
   useEffect(() => {
     if (session.status !== 'signedIn') {

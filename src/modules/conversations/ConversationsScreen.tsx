@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { MessageSquare, MessagesSquare, PawPrint } from 'lucide-react-native';
@@ -16,11 +16,45 @@ export function ConversationsScreen() {
   const [segment, setSegment] = useState<Segment>('dog');
   const [inquirySearch, setInquirySearch] = useState('');
   const [inquiryFilter, setInquiryFilter] = useState<'all' | 'unread'>('all');
-  const { state: inquiryState, reload: reloadInquiryRooms } = useInquiryRooms({
+  const {
+    state: inquiryState,
+    reload: reloadInquiryRooms,
+    refresh: refreshInquiryRooms,
+    refreshing: refreshingInquiryRooms,
+  } = useInquiryRooms({
     q: inquirySearch,
     unreadOnly: inquiryFilter === 'unread',
   });
   const unreadRooms = inquiryState.status === 'ready' ? inquiryState.unreadRoomCount : 0;
+
+  // Title + segment scroll with the list: each list renders it as its FlatList header.
+  const content = [styles.content, { paddingTop: insets.top + 12 }];
+  const header = (
+    <>
+      <View style={styles.titleRow}>
+        <Text style={styles.title}>대화</Text>
+        <MessagesSquare size={25} color="#b3a4c2" strokeWidth={1.6} />
+      </View>
+      <Text style={styles.subtitle}>친구와 이웃의 이야기를 이어가요.</Text>
+
+      <View style={styles.segment}>
+        <SegmentButton
+          active={segment === 'dog'}
+          onPress={() => setSegment('dog')}
+          label="강아지 대화"
+          icon={<PawPrint size={17} color={segment === 'dog' ? '#89709d' : '#b2a7b9'} strokeWidth={1.8} />}
+        />
+        <SegmentButton
+          active={segment === 'inquiry'}
+          onPress={() => setSegment('inquiry')}
+          label="이웃 문의"
+          badge={unreadRooms}
+          icon={<MessageSquare size={16} color={segment === 'inquiry' ? '#89709d' : '#b2a7b9'} strokeWidth={1.8} />}
+        />
+      </View>
+      <View style={styles.body} />
+    </>
+  );
 
   return (
     <View style={styles.root}>
@@ -35,44 +69,22 @@ export function ConversationsScreen() {
         <Rect width="100%" height="100%" fill="url(#chatBg)" />
       </Svg>
 
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { paddingTop: insets.top + 12 }]}>
-        <View style={styles.titleRow}>
-          <Text style={styles.title}>대화</Text>
-          <MessagesSquare size={25} color="#b3a4c2" strokeWidth={1.6} />
-        </View>
-        <Text style={styles.subtitle}>친구와 이웃의 이야기를 이어가요.</Text>
-
-        <View style={styles.segment}>
-          <SegmentButton
-            active={segment === 'dog'}
-            onPress={() => setSegment('dog')}
-            label="강아지 대화"
-            icon={<PawPrint size={17} color={segment === 'dog' ? '#89709d' : '#b2a7b9'} strokeWidth={1.8} />}
-          />
-          <SegmentButton
-            active={segment === 'inquiry'}
-            onPress={() => setSegment('inquiry')}
-            label="이웃 문의"
-            badge={unreadRooms}
-            icon={<MessageSquare size={16} color={segment === 'inquiry' ? '#89709d' : '#b2a7b9'} strokeWidth={1.8} />}
-          />
-        </View>
-
-        <View style={styles.body}>
-          {segment === 'dog' ? (
-            <DogConversationsList />
-          ) : (
-            <InquiryRoomsList
-              state={inquiryState}
-              reload={reloadInquiryRooms}
-              search={inquirySearch}
-              onSearchChange={setInquirySearch}
-              filter={inquiryFilter}
-              onFilterChange={setInquiryFilter}
-            />
-          )}
-        </View>
-      </ScrollView>
+      {segment === 'dog' ? (
+        <DogConversationsList header={header} contentStyle={content} />
+      ) : (
+        <InquiryRoomsList
+          header={header}
+          contentStyle={content}
+          state={inquiryState}
+          reload={reloadInquiryRooms}
+          refresh={refreshInquiryRooms}
+          refreshing={refreshingInquiryRooms}
+          search={inquirySearch}
+          onSearchChange={setInquirySearch}
+          filter={inquiryFilter}
+          onFilterChange={setInquiryFilter}
+        />
+      )}
     </View>
   );
 }
@@ -104,5 +116,5 @@ const styles = StyleSheet.create({
   segmentTextActive: { color: '#89709d' },
   segmentBadge: { minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 10, backgroundColor: '#b396c9', alignItems: 'center', justifyContent: 'center' },
   segmentBadgeText: { fontFamily: fonts.pixel, fontSize: 9, lineHeight: 13, color: '#ffffff' },
-  body: { marginTop: 4 },
+  body: { height: 4 },
 });
