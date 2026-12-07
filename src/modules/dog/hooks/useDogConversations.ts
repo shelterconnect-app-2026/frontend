@@ -16,6 +16,8 @@ export function useDogConversations(query: { q: string; savedOnly: boolean }) {
   const session = useAuthSession();
   const [state, setState] = useState<DogConversationsState>({ status: 'loading' });
   const [version, setVersion] = useState(0);
+  // Pull-to-refresh: refetch like a focus refetch (list stays on screen) and show the spinner until it lands.
+  const [refreshing, setRefreshing] = useState(false);
   const { q, savedOnly } = query;
 
   useFocusEffect(useCallback(() => setVersion(v => v + 1), []));
@@ -23,6 +25,7 @@ export function useDogConversations(query: { q: string; savedOnly: boolean }) {
   useEffect(() => {
     if (session.status !== 'signedIn') {
       setState(session.status === 'anon' ? { status: 'anon' } : { status: 'loading' });
+      setRefreshing(false);
       return;
     }
     let cancelled = false;
@@ -31,10 +34,12 @@ export function useDogConversations(query: { q: string; savedOnly: boolean }) {
         const { data } = await fetchDogConversations({ q: q.trim() || undefined, savedOnly });
         if (!cancelled) {
           setState({ status: 'ready', conversations: data });
+          setRefreshing(false);
         }
       } catch (err) {
         if (!cancelled) {
           setState({ status: 'error', message: err instanceof Error ? err.message : String(err) });
+          setRefreshing(false);
         }
       }
     }, q ? 300 : 0);
@@ -44,5 +49,8 @@ export function useDogConversations(query: { q: string; savedOnly: boolean }) {
     };
   }, [session.status, q, savedOnly, version]);
 
-  return { state, reload: () => setVersion(v => v + 1) };
+  return { state, reload: () => setVersion(v => v + 1), refresh: () => {
+    setRefreshing(true);
+    setVersion(v => v + 1);
+  }, refreshing };
 }

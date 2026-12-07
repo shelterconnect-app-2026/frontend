@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { AppState, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useIsFocused, useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, BookOpen, ChevronDown, Heart, MoreHorizontal, Send, X } from 'lucide-react-native';
@@ -182,10 +182,14 @@ export function ChatScreen() {
         {history && (
           <View style={[styles.history, { top: insets.top + 76, bottom: insets.bottom + 230 }]}>
             <View style={styles.historyHeading}><Text style={styles.historyTitle}>지난 이야기</Text><Pressable onPress={() => setHistory(false)} accessibilityLabel="대화 기록 닫기"><X size={22} color="#4c593c" /></Pressable></View>
-            <ScrollView contentContainerStyle={styles.historyContent}>
-              {messages.length === 0 && <Text style={styles.historyEmpty}>아직 나눈 이야기가 없어요.</Text>}
-              {messages.map(message => <View key={message.id} style={[styles.historyMessage, message.role === 'USER' && styles.historyMine]}><Text style={styles.historySpeaker}>{message.role === 'USER' ? '나' : dogName}</Text><Text style={styles.historyBody}>{message.text}</Text></View>)}
-            </ScrollView>
+            <FlatList
+              data={messages}
+              keyExtractor={message => message.id}
+              contentContainerStyle={styles.historyContent}
+              initialNumToRender={12}
+              ListEmptyComponent={<Text style={styles.historyEmpty}>아직 나눈 이야기가 없어요.</Text>}
+              renderItem={({ item: message }) => <View style={[styles.historyMessage, message.role === 'USER' && styles.historyMine]}><Text style={styles.historySpeaker}>{message.role === 'USER' ? '나' : dogName}</Text><Text style={styles.historyBody}>{message.text}</Text></View>}
+            />
           </View>
         )}
         {showDialogue ? <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 14) }]}>

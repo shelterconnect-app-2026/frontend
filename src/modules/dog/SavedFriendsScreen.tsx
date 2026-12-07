@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -13,10 +13,9 @@ import { SortButton } from '../../shared/ui/SortButton';
 import { SAVED_SORTS, sortSavedDogs, type SavedSort } from './savedSort';
 import { ConnectionErrorView } from '../../shared/ui/ConnectionErrorView';
 import { svgAssets } from './assets/svgAssets';
-import { fetchDog } from './api/shelters';
+import { cachedDogCardDetails, loadDogCardDetails } from './dogCardDetails';
 import { unsaveDog } from './api/savedDogs';
 import { useSavedDogsList } from './hooks/useSavedDogs';
-import { displayDogIntroduction } from './displayDogIntroduction';
 import type { HomeTabScreenNavigationProp } from '../../app/navigation';
 import type { SavedDog } from './types';
 import { useCachedImage } from '../../shared/lib/useCachedImage';
@@ -30,7 +29,7 @@ const PORTRAIT_THEMES = [
 export function SavedFriendsScreen() {
   const navigation = useNavigation<HomeTabScreenNavigationProp>();
   const insets = useSafeAreaInsets();
-  const { state, removeLocally, reload } = useSavedDogsList(50);
+  const { state, removeLocally, reload, refresh, refreshing } = useSavedDogsList(50);
   const [search, setSearch] = useState('');
   const [chattedOnly, setChattedOnly] = useState(false);
   const [sort, setSort] = useState<SavedSort>('RECENT');
@@ -76,6 +75,7 @@ export function SavedFriendsScreen() {
         initialNumToRender={5}
         windowSize={7}
         keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="#746086" />}
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
         renderItem={({ item: dog }) => (
           <FriendCard
@@ -211,23 +211,19 @@ interface FriendCardProps {
 
 // Figma "Card / Saved friend" (22:10187). 이름·보호소는 저장 목록에서, 성향·소개는 강아지
 // 프로필 조회(`/v1/dogs/{id}`)에서 — 목록 응답에는 없다. 그림은 앱 도트 placeholder.
-// Cards mount and unmount as the list scrolls; keep each dog's details so it is fetched once.
-const friendDetails = new Map<string, { trait: string | null; intro: string }>();
 
 function FriendCard({ dog, index, onUnsave, onProfile, onChat }: FriendCardProps) {
   const dogSheet = useCachedImage(dogWalkAtlas);
   const theme = PORTRAIT_THEMES[index % PORTRAIT_THEMES.length];
-  const known = friendDetails.get(dog.dogId);
+  const known = cachedDogCardDetails(dog.dogId);
   const [trait, setTrait] = useState<string | null>(known?.trait ?? null);
   const [intro, setIntro] = useState<string | null>(known?.intro ?? null);
 
   useEffect(() => {
     let cancelled = false;
-    if (friendDetails.has(dog.dogId)) return;
-    fetchDog(dog.dogId).then(
-      ({ data }) => {
-        const details = { trait: data.traitLabels[0] ?? null, intro: displayDogIntroduction(data.introduction, data.name) };
-        friendDetails.set(dog.dogId, details);
+    if (cachedDogCardDetails(dog.dogId)) return;
+    loadDogCardDetails(dog.dogId).then(
+      details => {
         if (!cancelled) {
           setTrait(details.trait);
           setIntro(details.intro);

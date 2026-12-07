@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useState, type ReactNode } from 'react';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { ChevronRight, MessageSquare, User } from 'lucide-react-native';
 import type { InquiryRoomsState } from '../inquiry/hooks/useInquiryRooms';
@@ -25,28 +25,44 @@ const DEFAULT_CHIP = { bg: '#efeaf3', fg: '#9d8cab' };
 
 // Figma "04 대화 · 이웃 문의" (pencil xdNoF) and its 안 읽음 filter state (H96Do7).
 type InquiryRoomsListProps = {
+  header: ReactNode;
+  contentStyle: StyleProp<ViewStyle>;
   state: InquiryRoomsState;
   reload: () => void;
+  refresh: () => void;
+  refreshing: boolean;
   search: string;
   onSearchChange: (value: string) => void;
   filter: 'all' | 'unread';
   onFilterChange: (value: 'all' | 'unread') => void;
 };
 
-export function InquiryRoomsList({ state, reload, search, onSearchChange, filter, onFilterChange }: InquiryRoomsListProps) {
+export function InquiryRoomsList({ header, contentStyle, state, reload, refresh, refreshing, search, onSearchChange, filter, onFilterChange }: InquiryRoomsListProps) {
   const navigation = useNavigation<HomeTabScreenNavigationProp>();
   const [sort, setSort] = useState<RoomSort>('RECENT');
+  const openRoom = useCallback((room: InquiryRoom) => navigation.navigate('InquiryRoom', { roomId: room.id }), [navigation]);
+  const renderItem = useCallback(({ item, index }: { item: InquiryRoom; index: number }) => <RoomCard room={item} index={index} onOpen={openRoom} />, [openRoom]);
 
   if (state.status === 'anon') {
     return (
-      <View style={styles.empty}>
-        <MessageSquare size={30} color="#b9a4cc" strokeWidth={1.5} />
-        <Text style={styles.emptyTitle}>로그인이 필요해요</Text>
-        <Text style={styles.emptyLine}>로그인하면 이웃과 나눈 문의를 볼 수 있어요.</Text>
-        <Pressable style={styles.emptyButton} onPress={() => navigation.navigate('LoginGuide')}>
-          <Text style={styles.emptyButtonText}>로그인하기</Text>
-        </Pressable>
-      </View>
+      <FlatList
+        data={[]}
+        renderItem={() => null}
+        contentContainerStyle={contentStyle}
+        ListHeaderComponent={
+          <>
+            {header}
+            <View style={styles.empty}>
+              <MessageSquare size={30} color="#b9a4cc" strokeWidth={1.5} />
+              <Text style={styles.emptyTitle}>로그인이 필요해요</Text>
+              <Text style={styles.emptyLine}>로그인하면 이웃과 나눈 문의를 볼 수 있어요.</Text>
+              <Pressable style={styles.emptyButton} onPress={() => navigation.navigate('LoginGuide')}>
+                <Text style={styles.emptyButtonText}>로그인하기</Text>
+              </Pressable>
+            </View>
+          </>
+        }
+      />
     );
   }
 
@@ -54,51 +70,65 @@ export function InquiryRoomsList({ state, reload, search, onSearchChange, filter
   const unreadRooms = state.status === 'ready' ? state.unreadRoomCount : 0;
 
   return (
-    <View>
-      <SearchBox value={search} onChangeText={onSearchChange} placeholder="이웃 이름이나 게시글로 검색" />
-      <FilterRow
-        options={[
-          { key: 'all', label: '전체', count: filter === 'all' ? rooms.length : undefined },
-          { key: 'unread', label: '안 읽음', count: unreadRooms },
-        ]}
-        selected={filter}
-        onSelect={key => onFilterChange(key as 'all' | 'unread')}
-        sort={<SortButton options={ROOM_SORTS} value={sort} onChange={setSort} />}
-      />
+    <FlatList
+      data={rooms}
+      keyExtractor={room => room.id}
+      renderItem={renderItem}
+      initialNumToRender={5}
+      windowSize={7}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={contentStyle}
+      ItemSeparatorComponent={Separator}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="#746086" />}
+      ListHeaderComponent={
+        <>
+          {header}
+          <SearchBox value={search} onChangeText={onSearchChange} placeholder="이웃 이름이나 게시글로 검색" />
+          <FilterRow
+            options={[
+              { key: 'all', label: '전체', count: filter === 'all' ? rooms.length : undefined },
+              { key: 'unread', label: '안 읽음', count: unreadRooms },
+            ]}
+            selected={filter}
+            onSelect={key => onFilterChange(key as 'all' | 'unread')}
+            sort={<SortButton options={ROOM_SORTS} value={sort} onChange={setSort} />}
+          />
 
-      {state.status === 'loading' && <ActivityIndicator style={styles.gap} />}
-      {state.status === 'error' && (
-        <View style={styles.gap}>
-          <ConnectionErrorView message="문의 목록을 불러오지 못했어요." onRetry={reload} />
+          {state.status === 'loading' && <ActivityIndicator style={styles.gap} />}
+          {state.status === 'error' && (
+            <View style={styles.gap}>
+              <ConnectionErrorView message="문의 목록을 불러오지 못했어요." onRetry={reload} />
+            </View>
+          )}
+          {state.status === 'ready' && rooms.length === 0 && (
+            <Text style={[styles.emptyLine, styles.gap]}>{filter === 'unread' ? '안 읽은 문의가 없어요.' : '아직 이웃과 나눈 문의가 없어요.'}</Text>
+          )}
+          <View style={styles.listStart} />
+        </>
+      }
+      ListFooterComponent={
+        <View style={styles.footer}>
+          <MessageSquare size={11} color="#b0a1b5" strokeWidth={1.8} />
+          <Text style={styles.footerText}>커뮤니티에서 시작한 문의가 여기에 모여요.</Text>
         </View>
-      )}
-      {state.status === 'ready' && rooms.length === 0 && (
-        <Text style={[styles.emptyLine, styles.gap]}>{filter === 'unread' ? '안 읽은 문의가 없어요.' : '아직 이웃과 나눈 문의가 없어요.'}</Text>
-      )}
-
-      <View style={styles.list}>
-        {rooms.map((room, index) => (
-          <RoomCard key={room.id} room={room} index={index} onPress={() => navigation.navigate('InquiryRoom', { roomId: room.id })} />
-        ))}
-      </View>
-
-      <View style={styles.footer}>
-        <MessageSquare size={11} color="#b0a1b5" strokeWidth={1.8} />
-        <Text style={styles.footerText}>커뮤니티에서 시작한 문의가 여기에 모여요.</Text>
-      </View>
-    </View>
+      }
+    />
   );
 }
 
+function Separator() {
+  return <View style={styles.separator} />;
+}
+
 // Figma "Card / 이웃 문의" (382×150): counterpart row + related-post preview row.
-function RoomCard({ room, index, onPress }: { room: InquiryRoom; index: number; onPress: () => void }) {
+const RoomCard = memo(function RoomCardView({ room, index, onOpen }: { room: InquiryRoom; index: number; onOpen: (room: InquiryRoom) => void }) {
   const unread = room.unreadCount > 0;
   const statusLabel = postStatusLabel(room.post.category, room.post.status, room.post.available);
   const chip = STATUS_CHIP[statusLabel] ?? DEFAULT_CHIP;
   const lastText = room.lastMessage ? messagePreview(room.lastMessage.kind, room.lastMessage.text) : '문의를 시작했어요.';
 
   return (
-    <Pressable style={styles.card} onPress={onPress}>
+    <Pressable style={styles.card} onPress={() => onOpen(room)}>
       <View style={[styles.avatar, { backgroundColor: AVATAR_COLORS[index % AVATAR_COLORS.length] }]}>
         <User size={22} color="#fffefa" strokeWidth={1.8} />
       </View>
@@ -128,7 +158,7 @@ function RoomCard({ room, index, onPress }: { room: InquiryRoom; index: number; 
       </View>
     </Pressable>
   );
-}
+});
 
 function messagePreview(kind: string, text: string | null): string {
   if (kind === 'IMAGE') return '사진을 보냈어요.';
@@ -138,7 +168,8 @@ function messagePreview(kind: string, text: string | null): string {
 
 const styles = StyleSheet.create({
   gap: { marginTop: 18 },
-  list: { marginTop: 20, gap: 16 },
+  listStart: { height: 20 },
+  separator: { height: 16 },
   card: {
     height: 150,
     backgroundColor: '#fffefa',

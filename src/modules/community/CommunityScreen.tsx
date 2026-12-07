@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -36,7 +36,7 @@ export function CommunityScreen() {
   const [regionDraft, setRegionDraft] = useState('');
   const [regionError, setRegionError] = useState<string | null>(null);
 
-  const { state, loadMore, reload } = useCommunityPosts({ q: search, category: filter === 'ALL' ? null : filter, region: regionLabel });
+  const { state, loadMore, reload, refresh, refreshing } = useCommunityPosts({ q: search, category: filter === 'ALL' ? null : filter, region: regionLabel });
 
   const saveRegion = async () => {
     try {
@@ -126,6 +126,7 @@ export function CommunityScreen() {
         ListHeaderComponent={header}
         renderItem={({ item }) => <PostCard post={item} onPress={() => navigation.navigate('CommunityPost', { postId: item.id })} />}
         onEndReached={loadMore}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="#746086" />}
         onEndReachedThreshold={0.4}
         ListEmptyComponent={
           <View>

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Canvas } from '@shopify/react-native-skia';
 import { ChevronRight, MessageSquare } from 'lucide-react-native';
@@ -7,7 +7,7 @@ import { ChevronRight, MessageSquare } from 'lucide-react-native';
 // the dot sprite and shared UI together.
 import { SpriteFrame } from '../game/core/entities/SpriteFrame';
 import { DOG_FRAME_SIZE, dogIdleRow, dogWalkAtlas } from '../game/core/assets/dog/dogWalkAtlas';
-import { fetchDog } from '../dog/api/shelters';
+import { cachedDogCardDetails, loadDogCardDetails } from '../dog/dogCardDetails';
 import { svgAssets as dogSvgAssets } from '../dog/assets/svgAssets';
 import { useDogConversations } from '../dog/hooks/useDogConversations';
 import { useSavedDogsList } from '../dog/hooks/useSavedDogs';
@@ -27,111 +27,153 @@ const SCENES = [
   { scene: '#e5ede0', ground: '#dfe7cf' },
 ];
 
-// Figma "04 대화 · 강아지" (pencil pM6TD 목록 / op6X3 빈 목록 / I9iwWd).
-export function DogConversationsList() {
+type Row =
+  | { kind: 'conversation'; conversation: DogConversation; index: number }
+  | { kind: 'firstHeading' }
+  | { kind: 'first'; dog: SavedDog; index: number };
+
+const rowKey = (row: Row) => (row.kind === 'conversation' ? `c:${row.conversation.sessionId}` : row.kind === 'first' ? `f:${row.dog.dogId}` : 'firstHeading');
+
+// Figma "04 대화 · 강아지" (pencil pM6TD 목록 / op6X3 빈 목록 / I9iwWd). One FlatList holds both
+// sections ("나누던 이야기" then "처음 나눌 이야기") so only the cards on screen are drawn.
+export function DogConversationsList({ header, contentStyle }: { header: ReactNode; contentStyle: StyleProp<ViewStyle> }) {
   const navigation = useNavigation<HomeTabScreenNavigationProp>();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'saved'>('all');
   const [sort, setSort] = useState<DogSort>('RECENT');
-  const { state, reload } = useDogConversations({ q: search, savedOnly: filter === 'saved' });
+  const { state, reload, refresh, refreshing } = useDogConversations({ q: search, savedOnly: filter === 'saved' });
   const saved = useSavedDogsList(50);
 
-  if (state.status === 'anon') {
-    return (
-      <EmptyCard
-        title="로그인이 필요해요"
-        lines={['로그인하면 강아지와 나눈 이야기를', '여기서 이어갈 수 있어요.']}
-        action="로그인하기"
-        onAction={() => navigation.navigate('LoginGuide')}
-      />
-    );
-  }
-
-  const conversations = state.status === 'ready' ? sortDogConversations(state.conversations, sort) : [];
-  // 저장했지만 아직 말을 걸지 않은 친구 — "처음 나눌 이야기".
-  const firstChats = saved.state.status === 'ready' ? saved.state.dogs.filter(d => d.sessionId === null) : [];
+  const conversations = useMemo(() => (state.status === 'ready' ? sortDogConversations(state.conversations, sort) : []), [state, sort]);
   const needle = search.trim().toLowerCase();
-  const visibleFirstChats = firstChats.filter(d => !needle || d.dogName.toLowerCase().includes(needle) || d.shelterName.toLowerCase().includes(needle));
+  const rows = useMemo<Row[]>(() => {
+    if (state.status === 'anon') return [];
+    // 저장했지만 아직 말을 걸지 않은 친구 — "처음 나눌 이야기".
+    const firstChats =
+      saved.state.status === 'ready'
+        ? saved.state.dogs.filter(d => d.sessionId === null && (!needle || d.dogName.toLowerCase().includes(needle) || d.shelterName.toLowerCase().includes(needle)))
+        : [];
+    return [
+      ...conversations.map((conversation, index): Row => ({ kind: 'conversation', conversation, index })),
+      ...(firstChats.length > 0 ? [{ kind: 'firstHeading' } as Row] : []),
+      ...firstChats.map((dog, index): Row => ({ kind: 'first', dog, index })),
+    ];
+  }, [conversations, needle, saved.state, state.status]);
 
-  return (
-    <View>
-      <SearchBox value={search} onChangeText={setSearch} placeholder="친구 이름이나 보호소로 찾아보기" />
-      <FilterRow
-        options={[
-          { key: 'all', label: '전체 대화' },
-          { key: 'saved', label: '저장한 친구' },
-        ]}
-        selected={filter}
-        onSelect={key => setFilter(key as 'all' | 'saved')}
-        sort={<SortButton options={DOG_SORTS} value={sort} onChange={setSort} />}
-      />
+  const openConversation = useCallback(
+    (conversation: DogConversation, index: number) =>
+      navigation.navigate('Chat', {
+        dogId: conversation.dogId,
+        dogName: conversation.dogName,
+        identityIndex: index % 3,
+        shelterName: conversation.shelterName,
+        sessionId: conversation.sessionId,
+      }),
+    [navigation],
+  );
+  const openFirstChat = useCallback(
+    (dog: SavedDog, index: number) => navigation.navigate('Chat', { dogId: dog.dogId, dogName: dog.dogName, identityIndex: index % 3, shelterName: dog.shelterName }),
+    [navigation],
+  );
 
-      {state.status === 'loading' && <ActivityIndicator style={styles.gap} />}
-      {state.status === 'error' && (
-        <View style={styles.gap}>
-          <ConnectionErrorView message="대화 목록을 불러오지 못했어요." onRetry={reload} />
-        </View>
-      )}
-
-      {state.status === 'ready' && (
-        <>
-          <View style={styles.sectionHead}>
-            <Text style={styles.sectionTitle}>나누던 이야기</Text>
-            <View style={styles.sectionCount}>
-              <Text style={styles.sectionCountText}>{conversations.length}</Text>
-            </View>
-          </View>
-
-          {conversations.length === 0 ? (
-            <EmptyCard
-              title="아직 나눈 이야기가 없어요"
-              lines={['마음에 드는 친구에게 인사해 보세요.']}
-              action="보호소에서 친구 만나기"
-              onAction={() => navigation.navigate('보호소')}
-            />
-          ) : (
-            conversations.map((conversation, index) => (
-              <ConversationCard
-                key={conversation.sessionId}
-                conversation={conversation}
-                index={index}
-                onPress={() =>
-                  navigation.navigate('Chat', {
-                    dogId: conversation.dogId,
-                    dogName: conversation.dogName,
-                    identityIndex: index % 3,
-                    shelterName: conversation.shelterName,
-                    sessionId: conversation.sessionId,
-                  })
-                }
-              />
-            ))
-          )}
-        </>
-      )}
-
-      {visibleFirstChats.length > 0 && (
+  const renderItem = useCallback(
+    ({ item }: { item: Row }) => {
+      if (item.kind === 'conversation') return <ConversationCard conversation={item.conversation} index={item.index} onOpen={openConversation} />;
+      if (item.kind === 'first') return <FirstChatCard dog={item.dog} index={item.index} onOpen={openFirstChat} />;
+      return (
         <>
           <Text style={[styles.sectionTitle, styles.firstTitle]}>처음 나눌 이야기</Text>
           <Text style={styles.firstDesc}>마음에 담아둔 친구에게 먼저 인사해 볼까요?</Text>
-          {visibleFirstChats.map((dog, index) => (
-            <FirstChatCard
-              key={dog.dogId}
-              dog={dog}
-              index={index}
-              onPress={() =>
-                navigation.navigate('Chat', { dogId: dog.dogId, dogName: dog.dogName, identityIndex: index % 3, shelterName: dog.shelterName })
-              }
-            />
-          ))}
         </>
-      )}
+      );
+    },
+    [openConversation, openFirstChat],
+  );
 
-      <View style={styles.footer}>
-        <MessageSquare size={12} color="#b4a8bc" strokeWidth={1.8} />
-        <Text style={styles.footerText}>친구를 누르면 마지막 대화부터 이어져요.</Text>
-      </View>
-    </View>
+  const listHeader =
+    state.status === 'anon' ? (
+      <>
+        {header}
+        <EmptyCard
+          title="로그인이 필요해요"
+          lines={['로그인하면 강아지와 나눈 이야기를', '여기서 이어갈 수 있어요.']}
+          action="로그인하기"
+          onAction={() => navigation.navigate('LoginGuide')}
+        />
+      </>
+    ) : (
+      <>
+        {header}
+        <SearchBox value={search} onChangeText={setSearch} placeholder="친구 이름이나 보호소로 찾아보기" />
+        <FilterRow
+          options={[
+            { key: 'all', label: '전체 대화' },
+            { key: 'saved', label: '저장한 친구' },
+          ]}
+          selected={filter}
+          onSelect={key => setFilter(key as 'all' | 'saved')}
+          sort={<SortButton options={DOG_SORTS} value={sort} onChange={setSort} />}
+        />
+
+        {state.status === 'loading' && <ActivityIndicator style={styles.gap} />}
+        {state.status === 'error' && (
+          <View style={styles.gap}>
+            <ConnectionErrorView message="대화 목록을 불러오지 못했어요." onRetry={reload} />
+          </View>
+        )}
+
+        {state.status === 'ready' && (
+          <>
+            <View style={styles.sectionHead}>
+              <Text style={styles.sectionTitle}>나누던 이야기</Text>
+              <View style={styles.sectionCount}>
+                <Text style={styles.sectionCountText}>{conversations.length}</Text>
+              </View>
+            </View>
+            {conversations.length === 0 && (
+              <EmptyCard
+                title="아직 나눈 이야기가 없어요"
+                lines={['마음에 드는 친구에게 인사해 보세요.']}
+                action="보호소에서 친구 만나기"
+                onAction={() => navigation.navigate('보호소')}
+              />
+            )}
+          </>
+        )}
+      </>
+    );
+
+  return (
+    <FlatList
+      data={rows}
+      keyExtractor={rowKey}
+      renderItem={renderItem}
+      initialNumToRender={4}
+      windowSize={7}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={contentStyle}
+      ListHeaderComponent={listHeader}
+      ListFooterComponent={
+        state.status === 'anon' ? undefined : (
+          <View style={styles.footer}>
+            <MessageSquare size={12} color="#b4a8bc" strokeWidth={1.8} />
+            <Text style={styles.footerText}>친구를 누르면 마지막 대화부터 이어져요.</Text>
+          </View>
+        )
+      }
+      refreshControl={
+        state.status === 'anon' ? undefined : (
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              refresh();
+              saved.refresh();
+            }}
+            tintColor="#746086"
+          />
+        )
+      }
+    />
   );
 }
 
@@ -151,9 +193,17 @@ function Portrait({ index, width, height, groundHeight }: { index: number; width
 
 // Figma "Card / Conversation room" (382×184). The "마지막 주제" chip in the design has no
 // backing field in the API, so it's left out.
-function ConversationCard({ conversation, index, onPress }: { conversation: DogConversation; index: number; onPress: () => void }) {
+const ConversationCard = memo(function ConversationCardView({
+  conversation,
+  index,
+  onOpen,
+}: {
+  conversation: DogConversation;
+  index: number;
+  onOpen: (conversation: DogConversation, index: number) => void;
+}) {
   return (
-    <Pressable style={styles.roomCard} onPress={onPress}>
+    <Pressable style={styles.roomCard} onPress={() => onOpen(conversation, index)}>
       <View style={styles.roomPortrait}>
         <Portrait index={index} width={86} height={93} groundHeight={23} />
       </View>
@@ -177,15 +227,16 @@ function ConversationCard({ conversation, index, onPress }: { conversation: DogC
       </View>
     </Pressable>
   );
-}
+});
 
 // Figma "Card / First conversation" (382×124).
-function FirstChatCard({ dog, index, onPress }: { dog: SavedDog; index: number; onPress: () => void }) {
-  const [trait, setTrait] = useState<string | null>(null);
+const FirstChatCard = memo(function FirstChatCardView({ dog, index, onOpen }: { dog: SavedDog; index: number; onOpen: (dog: SavedDog, index: number) => void }) {
+  const [trait, setTrait] = useState<string | null>(cachedDogCardDetails(dog.dogId)?.trait ?? null);
   useEffect(() => {
     let cancelled = false;
-    fetchDog(dog.dogId).then(
-      ({ data }) => !cancelled && setTrait(data.traitLabels[0] ?? null),
+    if (cachedDogCardDetails(dog.dogId)) return;
+    loadDogCardDetails(dog.dogId).then(
+      details => !cancelled && setTrait(details.trait),
       () => undefined,
     );
     return () => {
@@ -194,7 +245,7 @@ function FirstChatCard({ dog, index, onPress }: { dog: SavedDog; index: number; 
   }, [dog.dogId]);
 
   return (
-    <Pressable style={styles.firstCard} onPress={onPress}>
+    <Pressable style={styles.firstCard} onPress={() => onOpen(dog, index)}>
       <View style={styles.firstPortrait}>
         <Portrait index={index + 1} width={74} height={88} groundHeight={22} />
       </View>
@@ -213,7 +264,7 @@ function FirstChatCard({ dog, index, onPress }: { dog: SavedDog; index: number; 
       </View>
     </Pressable>
   );
-}
+});
 
 function EmptyCard({ title, lines, action, onAction }: { title: string; lines: string[]; action: string; onAction: () => void }) {
   return (

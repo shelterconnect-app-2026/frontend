@@ -48,7 +48,9 @@ export function useCommunityPost(postId: string) {
   );
 
   const reload = useCallback(() => fetchPost(false), [fetchPost]);
-  return { state, reload };
+  /** Refetch keeping the shown post (pull-to-refresh). */
+  const refresh = useCallback(() => fetchPost(true), [fetchPost]);
+  return { state, reload, refresh };
 }
 
 export type CommunityCommentsState =

@@ -16,6 +16,8 @@ export function useCommunityPosts(query: { q: string; category: CommunityCategor
   const session = useAuthSession();
   const [state, setState] = useState<CommunityPostsState>({ status: 'loading' });
   const [version, setVersion] = useState(0);
+  // Pull-to-refresh: refetch like a focus refetch (list stays on screen) and show the spinner until it lands.
+  const [refreshing, setRefreshing] = useState(false);
   const generation = useRef(0);
   const { q, category, region } = query;
 
@@ -24,6 +26,7 @@ export function useCommunityPosts(query: { q: string; category: CommunityCategor
   useEffect(() => {
     if (session.status !== 'signedIn') {
       setState(session.status === 'anon' ? { status: 'anon' } : { status: 'loading' });
+      setRefreshing(false);
       return;
     }
     const mine = ++generation.current;
@@ -32,10 +35,12 @@ export function useCommunityPosts(query: { q: string; category: CommunityCategor
         const page = await fetchCommunityPosts({ q: q.trim() || undefined, category: category ?? undefined, region: region ?? undefined, limit: 20 });
         if (generation.current === mine) {
           setState({ status: 'ready', posts: page.data, nextCursor: page.nextCursor, loadingMore: false });
+          setRefreshing(false);
         }
       } catch (err) {
         if (generation.current === mine) {
           setState({ status: 'error', message: err instanceof Error ? err.message : String(err) });
+          setRefreshing(false);
         }
       }
     }, q ? 300 : 0);
@@ -61,5 +66,8 @@ export function useCommunityPosts(query: { q: string; category: CommunityCategor
     }
   }, [category, q, region, state]);
 
-  return { state, loadMore, reload: () => setVersion(v => v + 1) };
+  return { state, loadMore, reload: () => setVersion(v => v + 1), refresh: () => {
+    setRefreshing(true);
+    setVersion(v => v + 1);
+  }, refreshing };
 }
