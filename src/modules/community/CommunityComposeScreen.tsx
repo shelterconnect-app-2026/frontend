@@ -154,7 +154,12 @@ export function CommunityComposeScreen() {
       }
       dirty.current = false;
       if (mode === 'publish') {
-        leave(() => navigation.replace('CommunityPost', { postId: post.id }));
+        // Editing from the post's own detail screen → go back to it (it refetches on focus)
+        // instead of stacking a second, stale copy of the detail under the new one.
+        const routes = navigation.getState().routes;
+        const prev = routes[routes.length - 2];
+        const fromDetail = prev?.name === 'CommunityPost' && (prev.params as { postId?: string } | undefined)?.postId === post.id;
+        leave(() => (fromDetail ? navigation.goBack() : navigation.replace('CommunityPost', { postId: post.id })));
       } else {
         setExisting(post);
         setNotice('임시저장했어요.');

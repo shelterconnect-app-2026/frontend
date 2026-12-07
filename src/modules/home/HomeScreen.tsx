@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +22,11 @@ export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const session = useAuthSession();
   const entrance = useShelterEntrance();
+  const [previewKey, setPreviewKey] = useState(0);
+  const refresh = () => {
+    entrance.refresh();
+    setPreviewKey(key => key + 1);
+  };
 
   // 로그인 상태 → 내 정보·설정(Figma 18), 로그아웃 상태 → 로그인 안내(Figma 17).
   const onProfilePress = () => navigation.navigate(session.status === 'signedIn' ? '내 정보' : 'LoginGuide');
@@ -39,7 +45,7 @@ export function HomeScreen() {
       </Svg>
 
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 13 }]}
-        refreshControl={<RefreshControl refreshing={entrance.refreshing} onRefresh={entrance.refresh} tintColor="#746086" />}>
+        refreshControl={<RefreshControl refreshing={entrance.refreshing} onRefresh={refresh} tintColor="#746086" />}>
         <View style={styles.header}>
           <HomeSvg name="pawHeader" width={23} height={23} style={styles.headerPaw} />
           <Text style={styles.wordmark}>PUPPY CONNECT</Text>
@@ -61,7 +67,7 @@ export function HomeScreen() {
         <ShelterEntranceCard resource={entrance} />
         {entrance.data && entrance.error && <RefreshNotice onRetry={entrance.refresh} />}
         <SavedFriendsSection />
-        <CommunityPreviewSection />
+        <CommunityPreviewSection refreshKey={previewKey} />
       </ScrollView>
     </View>
   );
