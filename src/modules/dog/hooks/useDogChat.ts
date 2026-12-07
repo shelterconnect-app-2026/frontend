@@ -14,8 +14,11 @@ export type DogChatState =
       messages: ChatMessage[];
       sending: boolean;
       sendError: string | null;
-      /** The USER message whose reply failed with retryable=true, if any. */
+      /** The USER message whose reply can be asked for again (failed with retryable=true, or outcome unknown). */
       retryableMessageId: string | null;
+      /** The reply's outcome isn't known (still generating server-side, or the request was cut off):
+       * asking again checks its status instead of starting a new — billed — attempt. */
+      replyPending: boolean;
       /** A message the server never confirmed — resent with the same clientMessageId so it can't duplicate. */
       failedSend: { text: string; clientMessageId: string } | null;
     };
@@ -42,15 +45,19 @@ export function useDogChat(dogId: string, existingSessionId?: string) {
         const { data: messages } = await fetchChatMessages(session.id, { limit: 50 });
         if (!cancelled) {
           const lastMessage = messages.at(-1);
-          const unansweredMessageId = lastMessage?.role === 'USER' && lastMessage.processingStatus !== 'COMPLETED'
-            ? lastMessage.id
-            : null;
+          const unanswered = lastMessage?.role === 'USER' && lastMessage.processingStatus !== 'COMPLETED' ? lastMessage : null;
           loadedChatKey.current = chatKey;
+          // FAILED → offer a retry. PENDING → the reply may still be generating (or /reply was never
+          // called), so ask for it without `retry` — the server answers 202 while it's in progress.
+          const pending = unanswered?.processingStatus === 'PENDING';
           setState({
-            status: 'ready', session, messages, sending: false,
-            sendError: unansweredMessageId ? '이전 메시지의 답변이 아직 도착하지 않았어요.' : null,
-            retryableMessageId: unansweredMessageId, failedSend: null,
+            status: 'ready', session, messages, sending: pending,
+            sendError: unanswered && !pending ? '이전 메시지의 답변을 받지 못했어요.' : null,
+            retryableMessageId: unanswered && !pending ? unanswered.id : null,
+            replyPending: false,
+            failedSend: null,
           });
+          if (unanswered && pending) requestReplyRef.current(session.id, unanswered, false);
         }
       } catch (err) {
         if (!cancelled) {
@@ -89,24 +96,30 @@ export function useDogChat(dogId: string, existingSessionId?: string) {
         if (prev.status !== 'ready') {
           return prev;
         }
-        const messages = result.reply ? [...prev.messages, result.reply] : prev.messages;
+        const reply = result.reply;
+        const messages = reply && !prev.messages.some(m => m.id === reply.id) ? [...prev.messages, reply] : prev.messages;
+        const pending = !reply && result.processingStatus === 'PENDING';
         return {
           ...prev,
           messages,
           sending: false,
-          sendError: result.reply ? null : result.failureCode ?? '답변을 받지 못했어요',
-          retryableMessageId: !result.reply && result.retryable ? userMessage.id : null,
+          sendError: reply ? null : pending ? '답변을 만드는 중이에요. 잠시 후 다시 확인해 주세요.' : result.failureCode ?? '답변을 받지 못했어요',
+          retryableMessageId: !reply && (pending || result.retryable) ? userMessage.id : null,
+          replyPending: pending,
         };
       });
     } catch (err) {
+      // The request may have been cut off after the server started generating — check before retrying.
       const message = err instanceof ApiError ? err.message : String(err);
       setState(prev =>
         prev.status === 'ready'
-          ? { ...prev, sending: false, sendError: message, retryableMessageId: userMessage.id }
+          ? { ...prev, sending: false, sendError: message, retryableMessageId: userMessage.id, replyPending: true }
           : prev,
       );
     }
   }, []);
+  const requestReplyRef = useRef(requestReply);
+  requestReplyRef.current = requestReply;
 
   /** Resolves true once the server has stored the message (the reply may still fail separately). */
   const send = useCallback(
@@ -152,7 +165,7 @@ export function useDogChat(dogId: string, existingSessionId?: string) {
       return;
     }
     setState(prev => (prev.status === 'ready' ? { ...prev, sending: true, sendError: null } : prev));
-    requestReply(state.session.id, userMessage, true);
+    requestReply(state.session.id, userMessage, !state.replyPending);
   }, [state, requestReply]);
 
   return { state, send, retrySend, retryOnNextFocus };

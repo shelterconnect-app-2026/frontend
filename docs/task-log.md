@@ -19,7 +19,6 @@
 | F-11 | 채팅 화면을 프로토타입 HTML(pet-chat-section.html)과 픽셀 단위로 맞춤 (lucide 아이콘, real-v1 정원 배경 에셋, 반응형 compact 브레이크포인트) | [#10](https://github.com/kingluminance/shelter-connect-fe/pull/10) | ✅ |
 | F-12 | 매니페스트 기반 강아지 행동 재생 엔진 (`/v1/dogs/{dogId}/assets` 대응, SIT/LIE_DOWN 역재생, DogSprite 컴포넌트) — Phase 1, 로컬 real-v1 번들로 실기 검증 완료. 네트워크 연동(Phase 2)·공놀이 리워크(Phase 3)는 후속 | [#11](https://github.com/kingluminance/shelter-connect-fe/pull/11) | ✅ |
 | F-13 | 플레이테스트 피드백 반영 (강아지 충돌 박스, 말 걸기 버튼 크기, 채팅 화면 safe-area, 게임 카메라/캐릭터 크기, 강아지 상태 라벨) + 맵 이동용 방향별(앞/뒤/좌/우) 스프라이트 지원 (`real-map-v1` 에셋, `mapDirections`, `movementFacing`/`selectDirectionalClip`) | [#14](https://github.com/kingluminance/shelter-connect-fe/pull/14) | ✅ |
-| F-13 | 로그인 토큰을 Keychain/Keystore에 저장하고 기존 평문 세션 이전 (노션 작업 보드 F-13, 위 플레이테스트 F-13과 별개) | [#12](https://github.com/kingluminance/shelter-connect-fe/pull/12) | 🔎 리뷰 대기 |
 | F-14 | Android 배포 서명을 개발용 공개 키와 분리하고 잘못된 배포 차단 | [#13](https://github.com/kingluminance/shelter-connect-fe/pull/13) | 🔎 리뷰 대기 |
 | F-15 | Figma 리디자인 — 5탭 바텀 네비게이션 셸 + 홈 화면(보호소 입장 카드/마음에 담은 친구/동네 커뮤니티 미리보기), 실제 API 연동(`/v1/me/preferences`, `/v1/me/saved-dogs`, `/community/posts`) | [#15](https://github.com/kingluminance/shelter-connect-fe/pull/15) | ✅ |
 | F-16 | 홈/보호소 탭 로그인 진입 수정 (보호소 탭 로그인 링크 상태바 가림, 홈 프로필 버튼 로그인/로그아웃) | - | 🔎 리뷰 대기 |
@@ -60,6 +59,7 @@
 | F-50 | 작은 최적화 (#23) — `useCurrentShelter`를 화면끼리 공유하는 상태로 바꿔 홈·보호소 탭이 각자 조회하던 것을 한 번으로(변경도 모든 화면에 즉시 반영), `SvgIcon`은 같은 SVG를 한 번만 파싱해 공유하고 memo | - | 🔎 리뷰 대기 |
 | F-51 | 다른 화면에서 바꾼 내용이 돌아와도 안 보이던 문제 (#13, #14) — 커뮤니티 글 상세·댓글·홈 동네 소식 미리보기·강아지 저장 하트를 화면에 돌아올 때 다시 조회(보이던 내용은 유지, 실패해도 유지), 홈 당겨서 새로고침이 동네 소식도 새로고침, 상세에서 글 수정 후 저장하면 같은 상세로 돌아가기(수정 전 상세가 한 번 더 나오던 것 제거) | - | 🔎 리뷰 대기 |
 | F-52 | 목록 당겨서 새로고침·가상화 (#15, #22) — 동네 소식·강아지 대화·이웃 문의·저장한 친구·댓글에 당겨서 새로고침(목록은 그대로 두고 다시 조회), 대화 탭 두 목록과 대화 기록을 `FlatList`로 보이는 카드만 렌더·카드 memo, 저장한 친구·처음 나눌 이야기 카드의 강아지 상세 조회를 강아지마다 한 번만(두 화면이 공유) | - | 🔎 리뷰 대기 |
+| F-53 | 대화 답변·현재 보호소 상태 오판 수정 (#2 리뷰 후속) — 대화를 열 때 답변이 아직 생성 중(PENDING)이면 재시도 대신 답변을 다시 조회(서버가 202로 진행 중을 알려 줌, 새 유료 시도 안 함)하고 "다시 확인" 버튼으로만 다시 물어봄, 실패(FAILED)일 때만 "다시 시도", 요청이 끊긴 경우도 먼저 상태 확인. 현재 보호소 첫 조회 실패를 "선택한 보호소 없음"으로 보여 주던 것을 "불러오지 못했어요 · 다시 불러오기"로 | - | 🔎 리뷰 대기 |
 
 > ⚠️ 이 표의 `F-XX`는 이 레포(프론트) 안에서만 순서대로 매긴 번호다. 노션의 작업 보드가 별도로 쓰는
 > `F-XX` 번호(예: 노션 F-06 = 사진/프로필, F-07 = 로그인)와 **우연히 겹치지만 다른 체계**다 — 팀 리뷰

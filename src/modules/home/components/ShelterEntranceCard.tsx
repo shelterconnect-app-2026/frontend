@@ -76,6 +76,13 @@ export function ShelterEntranceCard({ resource }: { resource: ReturnType<typeof 
     return <View style={[styles.card, styles.empty]} />;
   }
 
+  if (resource.selectionError) {
+    return <View style={[styles.card, styles.empty]}>
+      <Text style={styles.emptyText}>선택한 보호소를 불러오지 못했어요.</Text>
+      <PrimaryButton label="다시 불러오기" onPress={resource.retrySelection} style={styles.emptyButton} />
+    </View>;
+  }
+
   if (resource.error && !shelter) {
     const unavailable = resource.error instanceof ApiError && (resource.error.status === 403 || resource.error.status === 404);
     return <View style={[styles.card, styles.empty]}>

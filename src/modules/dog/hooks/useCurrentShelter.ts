@@ -6,7 +6,8 @@ import { fetchCurrentShelterPreference, updateCurrentShelterPreference } from '.
 
 const ANON_STORAGE_KEY = 'anonCurrentShelterId';
 
-export type CurrentShelterState = { status: 'loading' } | { status: 'ready'; shelterId: string | null };
+/** `error`: the first lookup failed, so the selection is unknown — not the same as "none chosen". */
+export type CurrentShelterState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; shelterId: string | null };
 
 /** "현재 보호소" — logged-in users keep it server-side (/v1/me/preferences), signed-out
  * users keep a device-local stand-in (docs/personal-discovery-api.md: "비로그인 사용자의
@@ -41,8 +42,9 @@ function refresh(session: SessionStatus): Promise<void> {
           : await AsyncStorage.getItem(ANON_STORAGE_KEY);
       if (sharedSession === session) publish({ status: 'ready', shelterId });
     } catch {
-      // A temporary preference request failure should not erase the last known selection.
-      if (sharedSession === session && shared.status !== 'ready') publish({ status: 'ready', shelterId: null });
+      // A temporary failure keeps the last known selection; with none yet, say it's unknown
+      // instead of showing "no shelter chosen" (which would invite picking one again).
+      if (sharedSession === session && shared.status !== 'ready') publish({ status: 'error' });
     }
   })();
   inflight = request;
@@ -76,5 +78,9 @@ export function useCurrentShelter() {
     [session.status],
   );
 
-  return { state, setCurrentShelter };
+  const retry = useCallback(() => {
+    if (session.status !== 'loading') refresh(session.status);
+  }, [session.status]);
+
+  return { state, setCurrentShelter, retry };
 }
